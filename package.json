@@ -1,0 +1,9 @@
+{
+  "name": "fire-guys-server",
+  "version": "1.0.0",
+  "description": "Servidor de multiplayer do Fire Guys (salas, matchmaking e sincronização)",
+  "main": "server.js",
+  "scripts": { "start": "node server.js", "test": "node test-rooms.js" },
+  "engines": { "node": ">=18" },
+  "dependencies": { "ws": "^8.18.0" }
+}

@@ -1,0 +1,137 @@
+// Servidor de multiplayer do Fire Guys: salas, matchmaking, sincronização e reconexão.
+// Requer: npm install (instala o pacote "ws"). Roda com: node server.js
+const http = require('http');
+const WebSocket = require('ws');
+const { Rooms } = require('./rooms');
+
+const PORT = process.env.PORT || 3000;
+const rooms = new Rooms();
+
+// HTTP simples: serve para o Render saber que o servidor está vivo
+const server = http.createServer((req, res) => {
+  res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+  res.end('Fire Guys server ok');
+});
+const wss = new WebSocket.Server({ server });
+
+const send = (player, msg) => {
+  if (player && player.socket && player.socket.readyState === WebSocket.OPEN) {
+    player.socket.send(JSON.stringify(msg));
+  }
+};
+
+function broadcastRoom(roomId, msg, exceptToken) {
+  const r = rooms.rooms.get(roomId);
+  if (!r) return;
+  for (const t of r.players) {
+    if (t === exceptToken) continue;
+    send(rooms.players.get(t), msg);
+  }
+}
+function roster(roomId) {
+  const r = rooms.rooms.get(roomId);
+  if (!r) return [];
+  return [...r.players].map(t => {
+    const p = rooms.players.get(t);
+    return { token: t, name: p.name, connected: p.connected };
+  });
+}
+
+wss.on('connection', (ws) => {
+  let me = null;      // jogador associado a esta conexão
+  ws.isAlive = true;
+  ws.on('pong', () => { ws.isAlive = true; });
+
+  ws.on('message', (raw) => {
+    let m;
+    try { m = JSON.parse(raw); } catch (e) { return; }
+    if (!m || typeof m.t !== 'string') return;
+
+    // primeiro passo obrigatório: identificar-se (ou reconectar com o token)
+    if (m.t === 'hello') {
+      me = rooms.hello(m.name, m.token);
+      me.socket = ws; me.connected = true;
+      send(me, { t: 'welcome', token: me.token, name: me.name });
+      // reconexão: se já estava numa sala, volta para ela
+      if (me.roomId && rooms.rooms.has(me.roomId)) {
+        send(me, { t: 'joined', room: me.roomId, mode: rooms.rooms.get(me.roomId).mode, roster: roster(me.roomId), resumed: true });
+        broadcastRoom(me.roomId, { t: 'peer_back', token: me.token, name: me.name }, me.token);
+      }
+      return;
+    }
+    if (!me) return; // exige hello antes do resto
+
+    switch (m.t) {
+      case 'list':
+        return send(me, { t: 'rooms', rooms: rooms.list() });
+      case 'create':
+      case 'quick':
+      case 'join': {
+        const res = m.t === 'create'
+          ? (() => { const id = rooms.createRoom(m.mode); return id ? rooms.join(me.token, id) : { ok: false, err: 'modo_invalido' }; })()
+          : m.t === 'quick'
+            ? rooms.quick(me.token, m.mode)
+            : rooms.join(me.token, String(m.room || ''));
+        if (!res.ok) return send(me, { t: 'error', err: res.err });
+        const id = res.room.id;
+        send(me, { t: 'joined', room: id, mode: res.room.mode, roster: roster(id), started: res.room.started });
+        broadcastRoom(id, { t: 'peer_joined', token: me.token, name: me.name }, me.token);
+        return;
+      }
+      case 'leave': {
+        const id = me.roomId;
+        rooms.leave(me.token);
+        if (id) broadcastRoom(id, { t: 'peer_left', token: me.token, name: me.name });
+        return send(me, { t: 'left' });
+      }
+      case 'start': {
+        const r = rooms.roomOf(me.token);
+        if (!r || r.players.size < 2) return send(me, { t: 'error', err: 'precisa_de_2_jogadores' });
+        r.started = true;
+        broadcastRoom(r.id, { t: 'start', roster: roster(r.id) });
+        return;
+      }
+      // Ações de jogo: o servidor só repassa para quem está na mesma sala.
+      case 'state':
+        if (!me.roomId) return;
+        return broadcastRoom(me.roomId, { t: 'state', token: me.token, x: m.x, z: m.z, a: m.a, pit: m.pit, e: m.e, hp: m.hp, w: m.w, alive: m.alive }, me.token);
+      case 'shot':
+        if (!me.roomId) return;
+        return broadcastRoom(me.roomId, { t: 'shot', token: me.token, a: m.a, pit: m.pit, w: m.w, x: m.x, y: m.y, z: m.z }, me.token);
+      case 'hit': {
+        if (!me.roomId) return;
+        const target = rooms.players.get(String(m.target || ''));
+        if (!target || target.roomId !== me.roomId) return;
+        const dmg = Math.max(0, Math.min(60, Number(m.dmg) || 0)); // limite por tiro
+        return broadcastRoom(me.roomId, { t: 'hit', from: me.token, target: target.token, dmg, hs: !!m.hs });
+      }
+      case 'kill':
+        if (!me.roomId) return;
+        return broadcastRoom(me.roomId, { t: 'kill', from: me.token, target: String(m.target || '') });
+      case 'ping':
+        return send(me, { t: 'pong', at: m.at });
+      default:
+        return;
+    }
+  });
+
+  ws.on('close', () => {
+    if (!me) return;
+    rooms.disconnected(me.token);
+    if (me.roomId) broadcastRoom(me.roomId, { t: 'peer_gone', token: me.token, name: me.name });
+  });
+});
+
+// Mantém conexões vivas (o Render e as redes móveis derrubam conexões paradas)
+setInterval(() => {
+  for (const ws of wss.clients) {
+    if (!ws.isAlive) { ws.terminate(); continue; }
+    ws.isAlive = false;
+    ws.ping();
+  }
+}, 20000);
+
+// Remove reconexões expiradas
+setInterval(() => rooms.sweep(), 10000);
+
+server.listen(PORT, () => console.log('Fire Guys server na porta ' + PORT));
