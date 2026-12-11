@@ -94,7 +94,7 @@ wss.on('connection', (ws) => {
       // Ações de jogo: o servidor só repassa para quem está na mesma sala.
       case 'state':
         if (!me.roomId) return;
-        return broadcastRoom(me.roomId, { t: 'state', token: me.token, x: m.x, z: m.z, a: m.a, pit: m.pit, e: m.e, hp: m.hp, w: m.w, alive: m.alive }, me.token);
+        return broadcastRoom(me.roomId, { t: 'state', token: me.token, x: m.x, z: m.z, a: m.a, pit: m.pit, e: m.e, y: m.y, onC: !!m.onC, hp: m.hp, w: m.w, alive: m.alive, sk: m.sk }, me.token);
       case 'shot':
         if (!me.roomId) return;
         return broadcastRoom(me.roomId, { t: 'shot', token: me.token, a: m.a, pit: m.pit, w: m.w, x: m.x, y: m.y, z: m.z }, me.token);
@@ -104,6 +104,12 @@ wss.on('connection', (ws) => {
         if (!target || target.roomId !== me.roomId) return;
         const dmg = Math.max(0, Math.min(60, Number(m.dmg) || 0)); // limite por tiro
         return broadcastRoom(me.roomId, { t: 'hit', from: me.token, target: target.token, dmg, hs: !!m.hs });
+      }
+      case 'wall': {
+        // barreira criada por um jogador: repassa para os outros da sala (posição limitada ao mapa)
+        if (!me.roomId) return;
+        const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Number(v) || 0));
+        return broadcastRoom(me.roomId, { t: 'wall', token: me.token, x: clamp(m.x, -150, 150), z: clamp(m.z, -150, 150), hw: clamp(m.hw, .3, 3), hd: clamp(m.hd, .3, 3), k: clamp(m.k, 0, 9) | 0 }, me.token);
       }
       case 'kill':
         if (!me.roomId) return;
