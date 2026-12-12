@@ -4,7 +4,7 @@ const { BotSim } = require('./bots');
 
 const MAX = 16;             // participantes por partida
 const MIN_TOTAL = 2;        // mínimo para começar (reais + bots)
-const WAIT_MS = 20000;      // tempo de espera por jogadores reais antes de completar com bots
+const WAIT_MS = 15000;      // tempo de espera por jogadores reais antes de completar com bots
 const BOT_NAMES = ['Nova', 'Rex', 'Luna', 'Kai', 'Ayla', 'Drako', 'Mira', 'Vex', 'Orion', 'Sol', 'Nyx', 'Bruno', 'Iris', 'Ares', 'Zed', 'Taro'];
 
 class Matchmaker {
@@ -68,24 +68,29 @@ class Matchmaker {
     const lim = 100;
     const pts = bots.map(b => ({ ...b, x: (this.rng() * 2 - 1) * lim, z: (this.rng() * 2 - 1) * lim }));
     const sim = new BotSim(pts, this.rng);
+    // armas e kits do mapa: o servidor é a fonte da verdade, todos veem os mesmos itens
+    const loot = { w: [], k: [] };
+    for (let i = 0; i < 40; i++) loot.w.push({ id: 'w' + i, x: (this.rng() * 2 - 1) * lim, z: (this.rng() * 2 - 1) * lim, k: Math.floor(this.rng() * 5), taken: false });
+    for (let i = 0; i < 30; i++) loot.k.push({ id: 'k' + i, x: (this.rng() * 2 - 1) * lim, z: (this.rng() * 2 - 1) * lim, taken: false });
     const humans = new Map();
     for (const p of real) humans.set(p.token, { token: p.token, x: (this.rng() * 2 - 1) * lim, z: (this.rng() * 2 - 1) * lim, alive: true });
-    this.sims.set(id, { sim, humans });
+    this.sims.set(id, { sim, humans, loot });
     r.started = true;
     r.bots = bots.length;
     const roster = [
       ...real.map(p => ({ token: p.token, name: p.name, connected: true, bot: false })),
       ...bots.map(b => ({ token: b.token, name: '🤖 ' + b.name, connected: true, bot: true })),
     ];
-    for (const p of real) this.send(p, { t: 'start', room: id, roster });
+    const lootOut = { w: loot.w.map(i => ({ id: i.id, x: +i.x.toFixed(2), z: +i.z.toFixed(2), k: i.k })), k: loot.k.map(i => ({ id: i.id, x: +i.x.toFixed(2), z: +i.z.toFixed(2) })) };
+    for (const p of real) this.send(p, { t: 'start', room: id, roster, loot: lootOut });
     return id;
   }
 
-  onState(token, roomId, x, z, alive) {
+  onState(token, roomId, x, z, alive, onC) {
     const s = this.sims.get(roomId);
     if (!s) return;
     const h = s.humans.get(token);
-    if (h) { h.x = x; h.z = z; h.alive = alive !== false; }
+    if (h) { h.x = x; h.z = z; h.alive = alive !== false; h.onC = !!onC; }
   }
 
   // um tiro/acerto de jogador contra um bot: aplica o dano no servidor e avisa a morte
@@ -97,16 +102,30 @@ class Matchmaker {
     return died;
   }
 
+  // jogador pegou um item: o primeiro a pegar leva, os outros recebem que o item sumiu
+  onPick(roomId, id) {
+    const s = this.sims.get(roomId);
+    if (!s) return false;
+    const it = s.loot.w.find(i => i.id === id) || s.loot.k.find(i => i.id === id);
+    if (!it || it.taken) return false;
+    it.taken = true;
+    this.broadcastRoom(roomId, { t: 'loot_gone', id });
+    return true;
+  }
+
   // avança a simulação dos bots (chamado a cada 100 ms)
   tickBots(dt) {
-    for (const [id, s] of this.sims) {
+    for (const [id, s] of [...this.sims]) {
+      // sem jogadores reais na sala: encerra a partida e os bots param de rodar
+      const alive = [...this.rooms.rooms.get(id)?.players || []].some(t => this.rooms.players.get(t)?.connected);
+      if (!alive) { this.sims.delete(id); if (this.rooms.rooms.has(id)) this.rooms.rooms.delete(id); continue; }
       const humans = [...s.humans.values()];
       // jogadores reais que saíram não aparecem mais como alvo
       for (const [tok, h] of s.humans) {
         const p = this.rooms.players.get(tok);
         if (!p || p.roomId !== id) s.humans.delete(tok);
       }
-      s.sim.tick(dt, [...s.humans.values()], msg => this.broadcastRoom(id, msg));
+      s.sim.tick(dt, [...s.humans.values()], msg => this.broadcastRoom(id, msg), s.loot);
       for (const st of s.sim.states()) this.broadcastRoom(id, st);
     }
   }
