@@ -1,0 +1,115 @@
+// Matchmaking global: fila de busca, formação de partidas com jogadores reais e bots do servidor.
+// Lógica pura: recebe o Rooms e funções de envio, por isso pode ser testada sem rede.
+const { BotSim } = require('./bots');
+
+const MAX = 16;             // participantes por partida
+const MIN_TOTAL = 2;        // mínimo para começar (reais + bots)
+const WAIT_MS = 20000;      // tempo de espera por jogadores reais antes de completar com bots
+const BOT_NAMES = ['Nova', 'Rex', 'Luna', 'Kai', 'Ayla', 'Drako', 'Mira', 'Vex', 'Orion', 'Sol', 'Nyx', 'Bruno', 'Iris', 'Ares', 'Zed', 'Taro'];
+
+class Matchmaker {
+  constructor(rooms, send, broadcastRoom, rng = Math.random) {
+    this.rooms = rooms;
+    this.send = send;               // send(player, msg)
+    this.broadcastRoom = broadcastRoom; // broadcastRoom(roomId, msg)
+    this.rng = rng;
+    this.queue = [];                // [{token, t0}]
+    this.sims = new Map();          // roomId -> { sim, humans: Map(token->{x,z,alive}) }
+    this.botSeq = 0;
+  }
+  enqueue(token, now = Date.now()) {
+    const p = this.rooms.players.get(token);
+    if (!p) return { ok: false, err: 'sem_jogador' };
+    if (p.roomId) return { ok: false, err: 'ja_em_partida' };
+    if (this.queue.some(q => q.token === token)) return { ok: false, err: 'ja_na_fila' };
+    this.queue.push({ token, t0: now });
+    return { ok: true };
+  }
+  dequeue(token) {
+    const i = this.queue.findIndex(q => q.token === token);
+    if (i >= 0) this.queue.splice(i, 1);
+    return i >= 0;
+  }
+  inQueue(token) { return this.queue.some(q => q.token === token); }
+
+  tick(now = Date.now()) {
+    // remove da fila quem saiu ou já entrou numa sala
+    this.queue = this.queue.filter(q => {
+      const p = this.rooms.players.get(q.token);
+      return p && p.connected && !p.roomId;
+    });
+    // limpa partidas que acabaram (sala removida)
+    for (const id of [...this.sims.keys()]) if (!this.rooms.rooms.has(id)) this.sims.delete(id);
+    if (!this.queue.length) return;
+    const waited = now - this.queue[0].t0;
+    if (this.queue.length < MAX && waited < WAIT_MS) {
+      for (const q of this.queue) this.send(this.rooms.players.get(q.token), {
+        t: 'queue', count: this.queue.length, waited: Math.floor(waited / 1000),
+        bots: Math.max(0, MAX - this.queue.length),
+      });
+      return;
+    }
+    const take = this.queue.splice(0, MAX);
+    this.startMatch(take);
+    // quem ficou na fila continua procurando
+  }
+
+  startMatch(entries) {
+    const id = this.rooms.createRoom('solo');
+    const r = this.rooms.rooms.get(id);
+    for (const e of entries) this.rooms.join(e.token, id);
+    const real = entries.map(e => this.rooms.players.get(e.token));
+    const botCount = Math.max(0, MAX - real.length);
+    const bots = [];
+    for (let i = 0; i < botCount; i++) {
+      this.botSeq++;
+      bots.push({ token: 'bot' + this.botSeq, name: BOT_NAMES[i % BOT_NAMES.length], sk: Math.floor(this.rng() * 4) });
+    }
+    const lim = 100;
+    const pts = bots.map(b => ({ ...b, x: (this.rng() * 2 - 1) * lim, z: (this.rng() * 2 - 1) * lim }));
+    const sim = new BotSim(pts, this.rng);
+    const humans = new Map();
+    for (const p of real) humans.set(p.token, { token: p.token, x: (this.rng() * 2 - 1) * lim, z: (this.rng() * 2 - 1) * lim, alive: true });
+    this.sims.set(id, { sim, humans });
+    r.started = true;
+    r.bots = bots.length;
+    const roster = [
+      ...real.map(p => ({ token: p.token, name: p.name, connected: true, bot: false })),
+      ...bots.map(b => ({ token: b.token, name: '🤖 ' + b.name, connected: true, bot: true })),
+    ];
+    for (const p of real) this.send(p, { t: 'start', room: id, roster });
+    return id;
+  }
+
+  onState(token, roomId, x, z, alive) {
+    const s = this.sims.get(roomId);
+    if (!s) return;
+    const h = s.humans.get(token);
+    if (h) { h.x = x; h.z = z; h.alive = alive !== false; }
+  }
+
+  // um tiro/acerto de jogador contra um bot: aplica o dano no servidor e avisa a morte
+  onHit(roomId, fromToken, targetToken, dmg) {
+    const s = this.sims.get(roomId);
+    if (!s || !s.sim.has(targetToken)) return false;
+    const died = s.sim.damage(targetToken, dmg);
+    if (died) this.broadcastRoom(roomId, { t: 'kill', from: fromToken, target: targetToken });
+    return died;
+  }
+
+  // avança a simulação dos bots (chamado a cada 100 ms)
+  tickBots(dt) {
+    for (const [id, s] of this.sims) {
+      const humans = [...s.humans.values()];
+      // jogadores reais que saíram não aparecem mais como alvo
+      for (const [tok, h] of s.humans) {
+        const p = this.rooms.players.get(tok);
+        if (!p || p.roomId !== id) s.humans.delete(tok);
+      }
+      s.sim.tick(dt, [...s.humans.values()], msg => this.broadcastRoom(id, msg));
+      for (const st of s.sim.states()) this.broadcastRoom(id, st);
+    }
+  }
+}
+
+module.exports = { Matchmaker, MAX, MIN_TOTAL, WAIT_MS };

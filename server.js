@@ -3,6 +3,7 @@
 const http = require('http');
 const WebSocket = require('ws');
 const { Rooms } = require('./rooms');
+const { Matchmaker } = require('./matchmaker');
 
 const PORT = process.env.PORT || 3000;
 const rooms = new Rooms();
@@ -28,6 +29,8 @@ function broadcastRoom(roomId, msg, exceptToken) {
     send(rooms.players.get(t), msg);
   }
 }
+const mm = new Matchmaker(rooms, (p, msg) => send(p, msg), (roomId, msg) => broadcastRoom(roomId, msg));
+
 function roster(roomId) {
   const r = rooms.rooms.get(roomId);
   if (!r) return [];
@@ -62,6 +65,15 @@ wss.on('connection', (ws) => {
     if (!me) return; // exige hello antes do resto
 
     switch (m.t) {
+      // matchmaking: JOGAR entra na fila global; a partida junta jogadores reais e completa com bots
+      case 'play': {
+        const r = mm.enqueue(me.token);
+        if (!r.ok) return send(me, { t: 'error', err: r.err });
+        return send(me, { t: 'queue', count: mm.queue.length, waited: 0, bots: 0 });
+      }
+      case 'cancel':
+        mm.dequeue(me.token);
+        return send(me, { t: 'cancelled' });
       case 'list':
         return send(me, { t: 'rooms', rooms: rooms.list() });
       case 'create':
@@ -94,12 +106,18 @@ wss.on('connection', (ws) => {
       // Ações de jogo: o servidor só repassa para quem está na mesma sala.
       case 'state':
         if (!me.roomId) return;
+        mm.onState(me.token, me.roomId, Number(m.x) || 0, Number(m.z) || 0, m.alive);
         return broadcastRoom(me.roomId, { t: 'state', token: me.token, x: m.x, z: m.z, a: m.a, pit: m.pit, e: m.e, y: m.y, onC: !!m.onC, hp: m.hp, w: m.w, alive: m.alive, sk: m.sk }, me.token);
       case 'shot':
         if (!me.roomId) return;
         return broadcastRoom(me.roomId, { t: 'shot', token: me.token, a: m.a, pit: m.pit, w: m.w, x: m.x, y: m.y, z: m.z }, me.token);
       case 'hit': {
         if (!me.roomId) return;
+        const dmgBot = Math.max(0, Math.min(60, Number(m.dmg) || 0));
+        if (String(m.target || '').startsWith('bot')) { // acerto em bot: o servidor controla a vida do bot
+          mm.onHit(me.roomId, me.token, String(m.target), dmgBot);
+          return broadcastRoom(me.roomId, { t: 'hit', from: me.token, target: String(m.target), dmg: dmgBot, hs: !!m.hs });
+        }
         const target = rooms.players.get(String(m.target || ''));
         if (!target || target.roomId !== me.roomId) return;
         const dmg = Math.max(0, Math.min(60, Number(m.dmg) || 0)); // limite por tiro
@@ -123,6 +141,7 @@ wss.on('connection', (ws) => {
 
   ws.on('close', () => {
     if (!me) return;
+    mm.dequeue(me.token);
     rooms.disconnected(me.token);
     if (me.roomId) broadcastRoom(me.roomId, { t: 'peer_gone', token: me.token, name: me.name });
   });
@@ -136,6 +155,9 @@ setInterval(() => {
     ws.ping();
   }
 }, 20000);
+
+// Matchmaking e bots: 10 vezes por segundo
+setInterval(() => { mm.tick(Date.now()); mm.tickBots(0.1); }, 100);
 
 // Remove reconexões expiradas
 setInterval(() => rooms.sweep(), 10000);
