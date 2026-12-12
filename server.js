@@ -102,8 +102,10 @@ wss.on('connection', (ws) => {
       case 'start': {
         const r = rooms.roomOf(me.token);
         if (!r || r.players.size < 2) return send(me, { t: 'error', err: 'precisa_de_2_jogadores' });
-        r.started = true;
-        broadcastRoom(r.id, { t: 'start', roster: roster(r.id) });
+        if (r.started) return send(me, { t: 'error', err: 'partida_em_andamento' });
+        // a sala manual usa o mesmo início da busca: bots, tapete e itens iguais para todos
+        const entries = [...r.players].map(t => ({ token: t }));
+        mm.startMatch(entries, r.id);
         return;
       }
       // Ações de jogo: o servidor só repassa para quem está na mesma sala.
@@ -134,7 +136,7 @@ wss.on('connection', (ws) => {
       }
       case 'kill':
         if (!me.roomId) return;
-        return broadcastRoom(me.roomId, { t: 'kill', from: me.token, target: String(m.target || '') });
+        return broadcastRoom(me.roomId, { t: 'kill', from: String(m.from || ''), target: String(m.target || '') });
       case 'ping':
         return send(me, { t: 'pong', at: m.at });
       default:

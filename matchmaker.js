@@ -4,7 +4,7 @@ const { BotSim } = require('./bots');
 
 const MAX = 16;             // participantes por partida
 const MIN_TOTAL = 2;        // mínimo para começar (reais + bots)
-const WAIT_MS = 15000;      // tempo de espera por jogadores reais antes de completar com bots
+const WAIT_MS = 10000;      // tempo de espera por jogadores reais antes de completar com bots
 const BOT_NAMES = ['Nova', 'Rex', 'Luna', 'Kai', 'Ayla', 'Drako', 'Mira', 'Vex', 'Orion', 'Sol', 'Nyx', 'Bruno', 'Iris', 'Ares', 'Zed', 'Taro'];
 
 class Matchmaker {
@@ -20,7 +20,15 @@ class Matchmaker {
   enqueue(token, now = Date.now()) {
     const p = this.rooms.players.get(token);
     if (!p) return { ok: false, err: 'sem_jogador' };
-    if (p.roomId) return { ok: false, err: 'ja_em_partida' };
+    if (p.roomId) {
+      // ainda marcado numa sala: só bloqueia se a partida está de fato rodando com alguém conectado
+      const r = this.rooms.rooms.get(p.roomId);
+      const sim = r && this.sims.get(p.roomId);
+      const others = r ? [...r.players].filter(t => t !== token && this.rooms.players.get(t)?.connected) : [];
+      const recent = sim && sim.humans.get(token) && (now - (sim.humans.get(token).seen || 0)) < 3000;
+      if (r && recent && others.length) return { ok: false, err: 'ja_em_partida' };
+      this.rooms.leave(token); // partida antiga parada: solta o jogador e deixa buscar de novo
+    }
     if (this.queue.some(q => q.token === token)) return { ok: false, err: 'ja_na_fila' };
     this.queue.push({ token, t0: now });
     return { ok: true };
@@ -54,10 +62,11 @@ class Matchmaker {
     // quem ficou na fila continua procurando
   }
 
-  startMatch(entries) {
-    const id = this.rooms.createRoom('solo');
+  // roomId: sala que já existe (criada manualmente); sem roomId, cria uma sala nova para a busca
+  startMatch(entries, roomId = null) {
+    const id = roomId || this.rooms.createRoom('solo');
     const r = this.rooms.rooms.get(id);
-    for (const e of entries) this.rooms.join(e.token, id);
+    if (!roomId) for (const e of entries) this.rooms.join(e.token, id);
     const real = entries.map(e => this.rooms.players.get(e.token));
     const botCount = Math.max(0, MAX - real.length);
     const bots = [];
@@ -67,14 +76,16 @@ class Matchmaker {
     }
     const lim = 100;
     const pts = bots.map(b => ({ ...b, x: (this.rng() * 2 - 1) * lim, z: (this.rng() * 2 - 1) * lim }));
-    const sim = new BotSim(pts, this.rng);
+    const z0 = (this.rng() * 2 - 1) * 50, z1 = (this.rng() * 2 - 1) * 50;
+    const carpet = { cs: { x: -100, z: z0 }, ce: { x: 100, z: z1 } };
+    const sim = new BotSim(pts, this.rng, carpet);
     // armas e kits do mapa: o servidor é a fonte da verdade, todos veem os mesmos itens
     const loot = { w: [], k: [] };
     for (let i = 0; i < 40; i++) loot.w.push({ id: 'w' + i, x: (this.rng() * 2 - 1) * lim, z: (this.rng() * 2 - 1) * lim, k: Math.floor(this.rng() * 5), taken: false });
     for (let i = 0; i < 30; i++) loot.k.push({ id: 'k' + i, x: (this.rng() * 2 - 1) * lim, z: (this.rng() * 2 - 1) * lim, taken: false });
     const humans = new Map();
     for (const p of real) humans.set(p.token, { token: p.token, x: (this.rng() * 2 - 1) * lim, z: (this.rng() * 2 - 1) * lim, alive: true });
-    this.sims.set(id, { sim, humans, loot });
+    this.sims.set(id, { sim, humans, loot, carpet });
     r.started = true;
     r.bots = bots.length;
     const roster = [
@@ -82,7 +93,7 @@ class Matchmaker {
       ...bots.map(b => ({ token: b.token, name: '🤖 ' + b.name, connected: true, bot: true })),
     ];
     const lootOut = { w: loot.w.map(i => ({ id: i.id, x: +i.x.toFixed(2), z: +i.z.toFixed(2), k: i.k })), k: loot.k.map(i => ({ id: i.id, x: +i.x.toFixed(2), z: +i.z.toFixed(2) })) };
-    for (const p of real) this.send(p, { t: 'start', room: id, roster, loot: lootOut });
+    for (const p of real) this.send(p, { t: 'start', room: id, roster, loot: lootOut, carpet });
     return id;
   }
 
@@ -90,7 +101,7 @@ class Matchmaker {
     const s = this.sims.get(roomId);
     if (!s) return;
     const h = s.humans.get(token);
-    if (h) { h.x = x; h.z = z; h.alive = alive !== false; h.onC = !!onC; }
+    if (h) { h.x = x; h.z = z; h.alive = alive !== false; h.onC = !!onC; h.seen = Date.now(); }
   }
 
   // um tiro/acerto de jogador contra um bot: aplica o dano no servidor e avisa a morte
