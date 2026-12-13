@@ -91,7 +91,8 @@ class Matchmaker {
     r.bots = bots.length;
     const roster = [
       ...real.map(p => ({ token: p.token, name: p.name, connected: true, bot: false })),
-      ...bots.map(b => ({ token: b.token, name: '🤖 ' + b.name, connected: true, bot: true })),
+      // faixa de cada bot no avião: a mesma que o servidor usa (lox = lateral, lal = à frente/atrás)
+      ...bots.map((b, i) => ({ token: b.token, name: '🤖 ' + b.name, connected: true, bot: true, lox: ((i % 4) - 1.5) * 1.6, lal: (Math.floor(i / 4) % 4 - 1.5) * 2.2 })),
     ];
     const lootOut = { w: loot.w.map(i => ({ id: i.id, x: +i.x.toFixed(2), z: +i.z.toFixed(2), k: i.k })), k: loot.k.map(i => ({ id: i.id, x: +i.x.toFixed(2), z: +i.z.toFixed(2) })) };
     for (const p of real) this.send(p, { t: 'start', room: id, roster, loot: lootOut, carpet });
