@@ -146,7 +146,8 @@ class Matchmaker {
         if (!p || p.roomId !== id) s.humans.delete(tok);
       }
       s.sim.tick(dt, [...s.humans.values()], msg => this.broadcastRoom(id, msg), s.loot);
-      for (const st of s.sim.states()) this.broadcastRoom(id, st);
+      // uma única mensagem com o estado de todos os bots (antes eram 16 mensagens por tick)
+      this.broadcastRoom(id, { t: 'states', list: s.sim.states() });
     }
   }
 }
