@@ -23,12 +23,13 @@ class BotSim {
     this.carpet = carpet || { cs: { x: -100, z: 0 }, ce: { x: 100, z: 0 } };
     this.obs = obstacles.slice();   // mapa da ilha (depois entram as barricadas)
     this.walls = [];                // {obj, until}
-    this.bots = bots.map(b => ({
+    this.bots = bots.map((b, i) => ({
       token: b.token, name: b.name, x: b.x, z: b.z, a: 0, hp: BOT_HP,
       alive: true, cd: 0.5 + rng(), wp: null, sk: b.sk | 0,
       w: -1,
       jumpT: JUMP_MIN + rng() * (JUMP_MAX - JUMP_MIN),
-      ox: (rng() * 2 - 1) * 3, falling: false, fallT: 0, y: 41.1,
+      // faixa no tapete: lateral (ox) e à frente/atrás (al), em grade de 4 colunas
+      ox: ((i % 4) - 1.5) * 1.6, al: (Math.floor(i / 4) % 4 - 1.5) * 2.2, falling: false, fallT: 0, y: 41.1,
       landed: false,
     }));
   }
@@ -112,7 +113,7 @@ class BotSim {
       // no tapete: acompanha o trajeto; no pulo: cai com animação; só depois age
       if (!b.landed) {
         if (!b.falling && this.t < b.jumpT) {
-          const p = this.carpetPos(this.t, b.ox); b.x = p.x; b.z = p.z; b.y = 41.1;
+          const p = this.carpetPos(this.t, b.ox, b.al); b.x = p.x; b.z = p.z; b.y = 41.1;
           continue;
         }
         if (!b.falling) { b.falling = true; b.fallT = 0; const f = this.freeNear(b.x, b.z); b.x = f.x; b.z = f.z; }
@@ -168,9 +169,11 @@ class BotSim {
     }
     for (const e of events) send(e);
   }
-  carpetPos(t, ox = 0) {
+  carpetPos(t, ox = 0, al = 0) {
     const f = Math.min(1, t / CARPET_S), { cs, ce } = this.carpet;
-    return { x: cs.x + (ce.x - cs.x) * f, z: cs.z + (ce.z - cs.z) * f + ox };
+    const L = Math.hypot(ce.x - cs.x, ce.z - cs.z) || 1, ux = (ce.x - cs.x) / L, uz = (ce.z - cs.z) / L;
+    const px = -uz, pz = ux; // perpendicular ao trajeto
+    return { x: cs.x + (ce.x - cs.x) * f + px * ox + ux * al, z: cs.z + (ce.z - cs.z) * f + pz * ox + uz * al };
   }
   states() {
     return this.bots.map(b => ({
