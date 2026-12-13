@@ -1,6 +1,7 @@
 // Matchmaking global: fila de busca, formação de partidas com jogadores reais e bots do servidor.
 // Lógica pura: recebe o Rooms e funções de envio, por isso pode ser testada sem rede.
 const { BotSim } = require('./bots');
+const { buildIslandObstacles } = require('./island');
 
 const MAX = 16;             // participantes por partida
 const MIN_TOTAL = 2;        // mínimo para começar (reais + bots)
@@ -78,7 +79,7 @@ class Matchmaker {
     const pts = bots.map(b => ({ ...b, x: (this.rng() * 2 - 1) * lim, z: (this.rng() * 2 - 1) * lim }));
     const z0 = (this.rng() * 2 - 1) * 50, z1 = (this.rng() * 2 - 1) * 50;
     const carpet = { cs: { x: -100, z: z0 }, ce: { x: 100, z: z1 } };
-    const sim = new BotSim(pts, this.rng, carpet);
+    const sim = new BotSim(pts, this.rng, carpet, buildIslandObstacles());
     // armas e kits do mapa: o servidor é a fonte da verdade, todos veem os mesmos itens
     const loot = { w: [], k: [] };
     for (let i = 0; i < 40; i++) loot.w.push({ id: 'w' + i, x: (this.rng() * 2 - 1) * lim, z: (this.rng() * 2 - 1) * lim, k: Math.floor(this.rng() * 5), taken: false });
@@ -111,6 +112,13 @@ class Matchmaker {
     const died = s.sim.damage(targetToken, dmg);
     if (died) this.broadcastRoom(roomId, { t: 'kill', from: fromToken, target: targetToken });
     return died;
+  }
+
+  // barricada de um jogador: os bots passam a respeitá-la
+  onWall(roomId, x, z, hw, hd) {
+    const s = this.sims.get(roomId);
+    if (!s) return;
+    s.sim.addWall(Number(x) || 0, Number(z) || 0, Math.max(0.3, Math.min(4, Number(hw) || 1)), Math.max(0.3, Math.min(4, Number(hd) || 0.3)));
   }
 
   // jogador pegou um item: o primeiro a pegar leva, os outros recebem que o item sumiu

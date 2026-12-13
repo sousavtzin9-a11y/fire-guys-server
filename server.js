@@ -132,6 +132,7 @@ wss.on('connection', (ws) => {
         // barreira criada por um jogador: repassa para os outros da sala (posição limitada ao mapa)
         if (!me.roomId) return;
         const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Number(v) || 0));
+        mm.onWall(me.roomId, clamp(m.x, -150, 150), clamp(m.z, -150, 150), clamp(m.hw, .3, 3), clamp(m.hd, .3, 3)); // os bots respeitam a barricada
         return broadcastRoom(me.roomId, { t: 'wall', token: me.token, x: clamp(m.x, -150, 150), z: clamp(m.z, -150, 150), hw: clamp(m.hw, .3, 3), hd: clamp(m.hd, .3, 3), k: clamp(m.k, 0, 9) | 0 }, me.token);
       }
       case 'kill':

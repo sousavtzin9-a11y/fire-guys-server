@@ -1,34 +1,80 @@
-// Bots controlados pelo servidor: voam no tapete, caem, pegam arma, procuram kit quando estão fracos e lutam.
-// Lógica pura (sem rede): o servidor chama tick() e envia as mensagens geradas.
-const LIMIT = 114;          // limite da ilha (igual ao cliente)
+// Bots controlados pelo servidor: voam no tapete, pulam, caem, pegam arma, buscam kit e lutam.
+// Respeitam casas, árvores, caixas e barricadas: não atravessam e não atiram através delas.
+const LIMIT = 114;
 const BOT_HP = 200;
-const CARPET_S = 12;        // tempo mínimo no tapete (o cliente usa o mesmo número)
-const DMG = [12, 14, 16, 22, 60]; // dano por arma: pistola, UMP, AK, espingarda, sniper
-const LOW_HP = 60;          // abaixo disso o bot procura kit
+const CARPET_S = 12;
+const DMG = [12, 14, 16, 22, 60];   // pistola, UMP, AK, espingarda, sniper
+const LOW_HP = 60;
 const KIT_HEAL = 60;
-const FALL_S = 1.6;         // duração da queda do pulo (o cliente mostra a mesma queda)
-const JUMP_MIN = 2, JUMP_MAX = 10; // cada bot pula em um ponto diferente do trajeto
+const FALL_S = 1.6;
+const JUMP_MIN = 2, JUMP_MAX = 10;
+const BOT_R = 0.7;                  // raio do corpo do bot (distância mínima até uma parede)
+const WALL_LIFE = 25;               // barricadas somem após 25 s (igual ao cliente)
+
+// o obstáculo bloqueia o ponto (x,z) com folga r?
+function hitsObs(o, x, z, r) {
+  return o.hw ? (Math.abs(x - o.x) < o.hw + r && Math.abs(z - o.z) < o.hd + r) : (Math.hypot(x - o.x, z - o.z) < o.r + r);
+}
 
 class BotSim {
-  constructor(bots, rng = Math.random, carpet = null) {
+  constructor(bots, rng = Math.random, carpet = null, obstacles = []) {
     this.rng = rng;
     this.t = 0;
     this.carpet = carpet || { cs: { x: -100, z: 0 }, ce: { x: 100, z: 0 } };
+    this.obs = obstacles.slice();   // mapa da ilha (depois entram as barricadas)
+    this.walls = [];                // {obj, until}
     this.bots = bots.map(b => ({
       token: b.token, name: b.name, x: b.x, z: b.z, a: 0, hp: BOT_HP,
       alive: true, cd: 0.5 + rng(), wp: null, sk: b.sk | 0,
-      w: -1,                                   // sem arma até pegar uma no chão
-      jumpT: JUMP_MIN + rng() * (JUMP_MAX - JUMP_MIN), // ponto diferente do trajeto em que pula
+      w: -1,
+      jumpT: JUMP_MIN + rng() * (JUMP_MAX - JUMP_MIN),
       ox: (rng() * 2 - 1) * 3, falling: false, fallT: 0, y: 41.1,
       landed: false,
     }));
   }
+  blocked(x, z, r = BOT_R) { return this.obs.some(o => hitsObs(o, x, z, r)); }
+  // linha de tiro livre entre dois pontos?
+  clearLine(ax, az, bx, bz) {
+    const d = Math.hypot(bx - ax, bz - az), n = Math.max(2, Math.ceil(d / 0.75));
+    for (let i = 1; i < n; i++) {
+      const t = i / n, x = ax + (bx - ax) * t, z = az + (bz - az) * t;
+      if (this.obs.some(o => hitsObs(o, x, z, 0))) return false;
+    }
+    return true;
+  }
+  // ponto livre (fora das paredes) perto de (x,z)
+  freeNear(x, z) {
+    if (!this.blocked(x, z)) return { x, z };
+    for (let r = 1; r < 30; r += 1) for (let k = 0; k < 12; k++) {
+      const a = k / 12 * Math.PI * 2, nx = x + Math.cos(a) * r, nz = z + Math.sin(a) * r;
+      if (Math.abs(nx) < LIMIT && Math.abs(nz) < LIMIT && !this.blocked(nx, nz)) return { x: nx, z: nz };
+    }
+    return { x, z };
+  }
   randomPoint() {
-    return { x: (this.rng() * 2 - 1) * (LIMIT - 10), z: (this.rng() * 2 - 1) * (LIMIT - 10) };
+    for (let i = 0; i < 25; i++) {
+      const p = { x: (this.rng() * 2 - 1) * (LIMIT - 10), z: (this.rng() * 2 - 1) * (LIMIT - 10) };
+      if (!this.blocked(p.x, p.z, 2)) return p;
+    }
+    return { x: 0, z: 0 };
+  }
+  // barricada criada por um jogador: vira obstáculo por WALL_LIFE segundos
+  addWall(x, z, hw, hd) {
+    const obj = { x, z, hw, hd, h: 3, wall: true };
+    this.obs.push(obj);
+    this.walls.push({ obj, until: this.t + WALL_LIFE });
+  }
+  expireWalls() {
+    for (let i = this.walls.length - 1; i >= 0; i--) {
+      if (this.t >= this.walls[i].until) {
+        const idx = this.obs.indexOf(this.walls[i].obj);
+        if (idx >= 0) this.obs.splice(idx, 1);
+        this.walls.splice(i, 1);
+      }
+    }
   }
   has(token) { return this.bots.some(b => b.token === token); }
   alive() { return this.bots.filter(b => b.alive).length; }
-  // devolve true quando o bot morre com este dano
   damage(token, dmg) {
     const b = this.bots.find(x => x.token === token);
     if (!b || !b.alive) return false;
@@ -36,13 +82,6 @@ class BotSim {
     if (b.hp <= 0) { b.alive = false; return true; }
     return false;
   }
-  // posição no trajeto do tapete no tempo t (reta de cs até ce em 12 s, igual ao cliente)
-  // cada bot tem a sua faixa do tapete (ox), para não voarem um sobre o outro
-  carpetPos(t, ox = 0) {
-    const f = Math.min(1, t / CARPET_S), { cs, ce } = this.carpet;
-    return { x: cs.x + (ce.x - cs.x) * f, z: cs.z + (ce.z - cs.z) * f + ox };
-  }
-  // item de loot não pego mais próximo do bot
   nearest(list, b) {
     let best = null, bd = Infinity;
     for (const it of list) {
@@ -52,9 +91,21 @@ class BotSim {
     }
     return best;
   }
+  // anda até (tx,tz) sem atravessar paredes; deslizando pela parede quando possível
+  stepTo(b, tx, tz, speed, dt) {
+    const dx = tx - b.x, dz = tz - b.z, d = Math.hypot(dx, dz);
+    if (d < 0.01) return;
+    const step = Math.min(d, speed * dt);
+    const nx = b.x + dx / d * step, nz = b.z + dz / d * step;
+    if (!this.blocked(nx, nz)) { b.x = nx; b.z = nz; return; }
+    if (!this.blocked(nx, b.z)) { b.x = nx; return; }
+    if (!this.blocked(b.x, nz)) { b.z = nz; return; }
+    b.wp = null; // preso na parede: escolhe outro caminho
+  }
   // humans: [{token,x,z,alive,onC}]; loot: {w:[{id,x,z,k,taken}], k:[{id,x,z,taken}]}; send(msg) envia cada evento
   tick(dt, humans, send, loot = { w: [], k: [] }) {
     this.t += dt;
+    this.expireWalls();
     const events = [];
     for (const b of this.bots) {
       if (!b.alive) continue;
@@ -64,14 +115,14 @@ class BotSim {
           const p = this.carpetPos(this.t, b.ox); b.x = p.x; b.z = p.z; b.y = 41.1;
           continue;
         }
-        if (!b.falling) { b.falling = true; b.fallT = 0; }
+        if (!b.falling) { b.falling = true; b.fallT = 0; const f = this.freeNear(b.x, b.z); b.x = f.x; b.z = f.z; }
         b.fallT += dt;
         const k = Math.min(1, b.fallT / FALL_S);
         b.y = 41.1 * (1 - k);
         if (k < 1) continue;
         b.landed = true; b.y = 0;
       }
-      // 1) fraco: procura kit; 2) sem arma: procura arma
+      // 1) fraco: kit; 2) sem arma: arma no chão
       let goal = null, kind = null;
       if (b.hp < LOW_HP) { goal = this.nearest(loot.k, b); kind = 'k'; }
       if (!goal && b.w < 0) { goal = this.nearest(loot.w, b); kind = 'w'; }
@@ -81,16 +132,11 @@ class BotSim {
         if (d < 1.5) {
           goal.taken = true;
           events.push({ t: 'loot_gone', id: goal.id });
-          if (kind === 'w') b.w = goal.k;
-          else b.hp = Math.min(BOT_HP, b.hp + KIT_HEAL);
-        } else {
-          const step = Math.min(d, 5 * dt);
-          b.x = Math.max(-LIMIT, Math.min(LIMIT, b.x + dx / d * step));
-          b.z = Math.max(-LIMIT, Math.min(LIMIT, b.z + dz / d * step));
-        }
+          if (kind === 'w') b.w = goal.k; else b.hp = Math.min(BOT_HP, b.hp + KIT_HEAL);
+        } else this.stepTo(b, goal.x, goal.z, 5, dt);
         continue;
       }
-      // 3) combate: alvo mais próximo vivo, em terra
+      // 3) combate: alvo mais próximo vivo, em terra, com linha de tiro livre
       let best = null, bd = 70;
       const cands = humans.filter(h => h.alive && !h.onC)
         .concat(this.bots.filter(o => o.alive && o.landed && o !== b).map(o => ({ token: o.token, x: o.x, z: o.z, alive: true, bot: true })));
@@ -98,39 +144,34 @@ class BotSim {
         const d = Math.hypot(h.x - b.x, h.z - b.z);
         if (d < bd) { bd = d; best = h; }
       }
-      let tx, tz, speed = 4.5;
+      const seen = best && bd < 60 && this.clearLine(b.x, b.z, best.x, best.z);
       if (best && bd < 60) {
-        tx = best.x; tz = best.z;
-        b.a = Math.atan2(tx - b.x, tz - b.z);
-        if (bd < 6) speed = 0;   // para perto do alvo e continua atirando
+        b.a = Math.atan2(best.x - b.x, best.z - b.z);
+        if (bd >= 6) this.stepTo(b, best.x, best.z, 4.5, dt);
       } else {
         if (!b.wp || Math.hypot(b.wp.x - b.x, b.wp.z - b.z) < 2 || this.rng() < 0.002) b.wp = this.randomPoint();
-        tx = b.wp.x; tz = b.wp.z;
-        b.a = Math.atan2(tx - b.x, tz - b.z);
+        b.a = Math.atan2(b.wp.x - b.x, b.wp.z - b.z);
+        this.stepTo(b, b.wp.x, b.wp.z, 4.5, dt);
       }
-      const dx = tx - b.x, dz = tz - b.z, d = Math.hypot(dx, dz);
-      if (d > 0.01 && speed > 0) {
-        const step = Math.min(d, speed * dt);
-        b.x = Math.max(-LIMIT, Math.min(LIMIT, b.x + dx / d * step));
-        b.z = Math.max(-LIMIT, Math.min(LIMIT, b.z + dz / d * step));
-      }
-      // tiro (só com arma)
+      // tiro: só com arma e com a linha livre (sem atravessar paredes)
       b.cd -= dt;
-      if (b.w >= 0 && best && bd < 60 && b.cd <= 0) {
+      if (b.w >= 0 && seen && b.cd <= 0) {
         b.cd = (b.w === 4 ? 1.6 : 0.9) + this.rng() * 0.4;
         const acc = Math.max(0.15, 0.75 - bd / 100);
         events.push({ t: 'shot', token: b.token, a: +b.a.toFixed(3), pit: 0, w: b.w, x: +b.x.toFixed(2), y: 1.5, z: +b.z.toFixed(2) });
         if (this.rng() < acc) {
           const dmg = DMG[b.w] + Math.floor(this.rng() * 4);
           events.push({ t: 'hit', from: b.token, target: best.token, dmg, hs: false });
-          // bot atingido por outro bot: a vida é descontada no servidor e a morte é avisada
           if (best.bot && this.damage(best.token, dmg)) events.push({ t: 'kill', from: b.token, target: best.token });
         }
       }
     }
     for (const e of events) send(e);
   }
-  // estado de todos os bots (chamado a cada tick)
+  carpetPos(t, ox = 0) {
+    const f = Math.min(1, t / CARPET_S), { cs, ce } = this.carpet;
+    return { x: cs.x + (ce.x - cs.x) * f, z: cs.z + (ce.z - cs.z) * f + ox };
+  }
   states() {
     return this.bots.map(b => ({
       t: 'state', token: b.token, x: +b.x.toFixed(2), z: +b.z.toFixed(2), a: +b.a.toFixed(3), pit: 0, e: 0,
