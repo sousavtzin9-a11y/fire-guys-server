@@ -39,6 +39,7 @@ class BotSim {
     this.walls = [];                // {obj, until}
     this.teams = null;              // partida 2v2: token -> time (ninguém acerta o próprio time)
     this.frozen = false;            // preso na área de nascimento (compra e 8 s)
+    this.zoneFn = (t) => Math.max(8, 180 - Math.max(0, t - 14) * 1.2);   // mesmo encolhimento do jogo
     this.bots = bots.map((b, i) => ({
       token: b.token, name: b.name, x: b.x, z: b.z, a: 0, hp: BOT_HP,
       alive: true, cd: 0.5 + rng(), wp: null, sk: b.sk | 0,
@@ -123,12 +124,15 @@ class BotSim {
   stepTo(b, tx, tz, speed, dt) {
     const dx = tx - b.x, dz = tz - b.z, d = Math.hypot(dx, dz);
     if (d < 0.01) return;
-    const step = Math.min(d, speed * dt);
-    const nx = b.x + dx / d * step, nz = b.z + dz / d * step;
-    if (!this.blocked(nx, nz)) { b.x = nx; b.z = nz; return; }
-    if (!this.blocked(nx, b.z)) { b.x = nx; return; }
-    if (!this.blocked(b.x, nz)) { b.z = nz; return; }
-    b.wp = null; // preso na parede: escolhe outro caminho
+    const step = Math.min(d, speed * dt), base = Math.atan2(dx, dz);
+    // tenta o caminho direto e depois desvios cada vez maiores (contorna casas, árvores e caixas)
+    for (const off of [0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2, 1.6, -1.6, 2.1, -2.1, 2.6, -2.6, Math.PI]) {
+      const a = base + off, nx = b.x + Math.sin(a) * step, nz = b.z + Math.cos(a) * step;
+      if (!this.blocked(nx, nz)) { b.x = nx; b.z = nz; b.stuck = 0; return; }
+    }
+    // nenhum caminho livre: depois de um tempo parado, escolhe outro destino
+    b.stuck = (b.stuck || 0) + dt;
+    if (b.stuck > 1.2) { b.wp = null; b.stuck = 0; b.strafeT = 0; }
   }
   // humans: [{token,x,z,alive,onC}]; loot: {w:[{id,x,z,k,taken}], k:[{id,x,z,taken}]}; send(msg) envia cada evento
   tick(dt, humans, send, loot = { w: [], k: [] }) {
@@ -163,6 +167,14 @@ class BotSim {
           events.push({ t: 'loot_gone', id: goal.id });
           if (kind === 'w') b.w = goal.k; else b.hp = Math.min(BOT_HP, b.hp + KIT_HEAL);
         } else this.stepTo(b, goal.x, goal.z, 5, dt);
+        continue;
+      }
+      // zona: fora dela (ou na borda) o bot vai para o centro; fora da zona ele perde vida
+      const R = this.zoneFn(this.t), dist = Math.hypot(b.x, b.z);
+      if (dist > R - 12) {
+        this.stepTo(b, 0, 0, 6, dt);
+        if (dist > R && this.damage(b.token, 4 * dt)) events.push({ t: 'kill', from: '', target: b.token });
+        b.cd = Math.max(b.cd, 0.3);
         continue;
       }
       // 3) combate: escolhe o alvo (perto, com linha de tiro livre, e fraco de preferência)
@@ -201,7 +213,8 @@ class BotSim {
       }
       // tiro: só com arma, linha livre e depois do tempo de reação
       b.cd -= dt;
-      if (b.w >= 0 && best && seen && bd < 60 && b.cd <= 0 && (b.reactT || 0) <= 0) {
+      const muzzleFree = !this.blocked(b.x + Math.sin(b.a) * 1.0, b.z + Math.cos(b.a) * 1.0, 0.2);
+      if (b.w >= 0 && best && seen && muzzleFree && bd < 60 && b.cd <= 0 && (b.reactT || 0) <= 0) {
         b.cd = (b.w === 4 ? 1.6 : 0.9) + this.rng() * 0.4;
         const acc = Math.max(0.15, 0.75 - bd / 100);
         events.push({ t: 'shot', token: b.token, a: +b.a.toFixed(3), pit: 0, w: b.w, x: +b.x.toFixed(2), y: 1.5, z: +b.z.toFixed(2) });

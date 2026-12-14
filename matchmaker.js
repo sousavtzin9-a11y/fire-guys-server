@@ -198,6 +198,7 @@ class Matchmaker {
     const botPts = players.filter(p => p.bot).map((p, i) => ({ token: p.token, name: p.name, sk: Math.floor(this.rng() * 4), ...this.spawnOf(p.team) }));
     const sim = new BotSim(botPts, this.rng, null, buildIslandObstacles());
     sim.teams = teams;
+    sim.zoneFn = () => Infinity;   // 2v2 não tem zona que encolhe
     const humanPos = new Map(players.filter(p => !p.bot).map(p => [p.token, { token: p.token, ...this.spawnOf(p.team), alive: true }]));
     this.sims.set(id, { sim, humans: humanPos, loot: { w: [], k: [] }, carpet: null, duel: null, teams });
     const game = new Duel2v2(players.map(p => ({ token: p.token, team: p.team, name: p.name, bot: p.bot })), ev => this.onDuelEvent(id, ev));
