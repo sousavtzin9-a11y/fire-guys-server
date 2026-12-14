@@ -165,27 +165,43 @@ class BotSim {
         } else this.stepTo(b, goal.x, goal.z, 5, dt);
         continue;
       }
-      // 3) combate: alvo mais próximo vivo, em terra, com linha de tiro livre
-      let best = null, bd = 70;
+      // 3) combate: escolhe o alvo (perto, com linha de tiro livre, e fraco de preferência)
       const enemy = h => !this.teams || this.teams.get(h.token) !== this.teams.get(b.token);
-      const cands = humans.filter(h => h.alive && !h.onC && enemy(h))
-        .concat(this.bots.filter(o => o.alive && o.landed && o !== b && enemy(o)).map(o => ({ token: o.token, x: o.x, z: o.z, alive: true, bot: true })));
-      for (const h of cands) {
+      const pool = humans.filter(h => h.alive && !h.onC && enemy(h))
+        .concat(this.bots.filter(o => o.alive && o.landed && o !== b && enemy(o)).map(o => ({ token: o.token, x: o.x, z: o.z, alive: true, bot: true, hp: o.hp })));
+      let best = null, bs = Infinity, bd = 70, seen = false;
+      for (const h of pool) {
         const d = Math.hypot(h.x - b.x, h.z - b.z);
-        if (d < bd) { bd = d; best = h; }
+        if (d >= 70) continue;
+        const clear = d < 60 && this.clearLine(b.x, b.z, h.x, h.z);
+        const score = d + (clear ? 0 : 14) + (h.hp !== undefined ? h.hp * 0.05 : 0) + (b.target === h.token ? -4 : 0);
+        if (score < bs) { bs = score; best = h; bd = d; seen = clear; }
       }
-      const seen = best && bd < 60 && this.clearLine(b.x, b.z, best.x, best.z);
-      if (best && bd < 60) {
+      if (best) {
+        if (b.target !== best.token) { b.target = best.token; b.reactT = 0.35 + this.rng() * 0.3; } // tempo de reação
+        b.reactT = Math.max(0, (b.reactT || 0) - dt);
         b.a = Math.atan2(best.x - b.x, best.z - b.z);
-        if (bd >= 6) this.stepTo(b, best.x, best.z, 4.5, dt);
+        if (b.hp < 40 && bd < 25) {
+          // pouca vida e inimigo perto: recua
+          this.stepTo(b, b.x - (best.x - b.x), b.z - (best.z - b.z), 4.5, dt);
+        } else if (seen && bd < 32) {
+          // atira enquanto se mexe de lado, trocando de direção de vez em quando
+          if (!b.strafeT || b.strafeT <= 0) { b.strafeDir = this.rng() < 0.5 ? 1 : -1; b.strafeT = 0.8 + this.rng() * 1.2; }
+          b.strafeT -= dt;
+          const px = -(best.z - b.z) / (bd || 1), pz = (best.x - b.x) / (bd || 1);
+          this.stepTo(b, b.x + px * b.strafeDir * 4, b.z + pz * b.strafeDir * 4, 3.5, dt);
+        } else if (bd >= 6) {
+          // sem linha de tiro: aproxima
+          this.stepTo(b, best.x, best.z, 4.5, dt);
+        }
       } else {
         if (!b.wp || Math.hypot(b.wp.x - b.x, b.wp.z - b.z) < 2 || this.rng() < 0.002) b.wp = this.randomPoint();
         b.a = Math.atan2(b.wp.x - b.x, b.wp.z - b.z);
         this.stepTo(b, b.wp.x, b.wp.z, 4.5, dt);
       }
-      // tiro: só com arma e com a linha livre (sem atravessar paredes)
+      // tiro: só com arma, linha livre e depois do tempo de reação
       b.cd -= dt;
-      if (b.w >= 0 && seen && b.cd <= 0) {
+      if (b.w >= 0 && best && seen && bd < 60 && b.cd <= 0 && (b.reactT || 0) <= 0) {
         b.cd = (b.w === 4 ? 1.6 : 0.9) + this.rng() * 0.4;
         const acc = Math.max(0.15, 0.75 - bd / 100);
         events.push({ t: 'shot', token: b.token, a: +b.a.toFixed(3), pit: 0, w: b.w, x: +b.x.toFixed(2), y: 1.5, z: +b.z.toFixed(2) });
