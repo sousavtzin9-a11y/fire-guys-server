@@ -23,6 +23,8 @@ class BotSim {
     this.carpet = carpet || { cs: { x: -100, z: 0 }, ce: { x: 100, z: 0 } };
     this.obs = obstacles.slice();   // mapa da ilha (depois entram as barricadas)
     this.walls = [];                // {obj, until}
+    this.teams = null;              // partida 2v2: token -> time (ninguém acerta o próprio time)
+    this.frozen = false;            // preso na área de nascimento (compra e 8 s)
     this.bots = bots.map((b, i) => ({
       token: b.token, name: b.name, x: b.x, z: b.z, a: 0, hp: BOT_HP,
       alive: true, cd: 0.5 + rng(), wp: null, sk: b.sk | 0,
@@ -107,6 +109,7 @@ class BotSim {
   tick(dt, humans, send, loot = { w: [], k: [] }) {
     this.t += dt;
     this.expireWalls();
+    if (this.frozen) return;   // compra e área presa: os bots não se mexem nem atiram
     const events = [];
     for (const b of this.bots) {
       if (!b.alive) continue;
@@ -139,8 +142,9 @@ class BotSim {
       }
       // 3) combate: alvo mais próximo vivo, em terra, com linha de tiro livre
       let best = null, bd = 70;
-      const cands = humans.filter(h => h.alive && !h.onC)
-        .concat(this.bots.filter(o => o.alive && o.landed && o !== b).map(o => ({ token: o.token, x: o.x, z: o.z, alive: true, bot: true })));
+      const enemy = h => !this.teams || this.teams.get(h.token) !== this.teams.get(b.token);
+      const cands = humans.filter(h => h.alive && !h.onC && enemy(h))
+        .concat(this.bots.filter(o => o.alive && o.landed && o !== b && enemy(o)).map(o => ({ token: o.token, x: o.x, z: o.z, alive: true, bot: true })));
       for (const h of cands) {
         const d = Math.hypot(h.x - b.x, h.z - b.z);
         if (d < bd) { bd = d; best = h; }
