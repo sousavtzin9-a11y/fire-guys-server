@@ -11,6 +11,19 @@ const JUMP_MIN = 2, JUMP_MAX = 10;
 const BOT_R = 0.7;                  // raio do corpo do bot (distância mínima até uma parede)
 const WALL_LIFE = 25;               // barricadas somem após 25 s (igual ao cliente)
 
+const CELL = 10;
+// índice espacial: cada obstáculo fica nas células que ele ocupa; a consulta só olha as células perto do ponto
+function buildGrid(obs) {
+  const g = new Map();
+  const put = (k, o) => { let a = g.get(k); if (!a) g.set(k, a = []); a.push(o); };
+  for (const o of obs) {
+    const x0 = o.hw ? o.x - o.hw : o.x - o.r, x1 = o.hw ? o.x + o.hw : o.x + o.r;
+    const z0 = o.hw ? o.z - o.hd : o.z - o.r, z1 = o.hw ? o.z + o.hd : o.z + o.r;
+    for (let cx = Math.floor(x0 / CELL); cx <= Math.floor(x1 / CELL); cx++)
+      for (let cz = Math.floor(z0 / CELL); cz <= Math.floor(z1 / CELL); cz++) put(cx + ',' + cz, o);
+  }
+  return g;
+}
 // o obstáculo bloqueia o ponto (x,z) com folga r?
 function hitsObs(o, x, z, r) {
   return o.hw ? (Math.abs(x - o.x) < o.hw + r && Math.abs(z - o.z) < o.hd + r) : (Math.hypot(x - o.x, z - o.z) < o.r + r);
@@ -22,6 +35,7 @@ class BotSim {
     this.t = 0;
     this.carpet = carpet || { cs: { x: -100, z: 0 }, ce: { x: 100, z: 0 } };
     this.obs = obstacles.slice();   // mapa da ilha (depois entram as barricadas)
+    this._grid = null;
     this.walls = [];                // {obj, until}
     this.teams = null;              // partida 2v2: token -> time (ninguém acerta o próprio time)
     this.frozen = false;            // preso na área de nascimento (compra e 8 s)
@@ -35,13 +49,23 @@ class BotSim {
       landed: false,
     }));
   }
-  blocked(x, z, r = BOT_R) { return this.obs.some(o => hitsObs(o, x, z, r)); }
+  // obstáculos perto de (x,z): só os que estão nas células da área
+  near(x, z, r) {
+    if (!this._grid) this._grid = buildGrid(this.obs);
+    const out = new Set();
+    for (let cx = Math.floor((x - r) / CELL); cx <= Math.floor((x + r) / CELL); cx++)
+      for (let cz = Math.floor((z - r) / CELL); cz <= Math.floor((z + r) / CELL); cz++) {
+        const a = this._grid.get(cx + ',' + cz); if (a) for (const o of a) out.add(o);
+      }
+    return out;
+  }
+  blocked(x, z, r = BOT_R) { for (const o of this.near(x, z, r)) if (hitsObs(o, x, z, r)) return true; return false; }
   // linha de tiro livre entre dois pontos?
   clearLine(ax, az, bx, bz) {
     const d = Math.hypot(bx - ax, bz - az), n = Math.max(2, Math.ceil(d / 0.75));
     for (let i = 1; i < n; i++) {
       const t = i / n, x = ax + (bx - ax) * t, z = az + (bz - az) * t;
-      if (this.obs.some(o => hitsObs(o, x, z, 0))) return false;
+      if (this.blocked(x, z, 0)) return false;
     }
     return true;
   }
@@ -65,13 +89,14 @@ class BotSim {
   addWall(x, z, hw, hd) {
     const obj = { x, z, hw, hd, h: 3, wall: true };
     this.obs.push(obj);
+    this._grid = null;
     this.walls.push({ obj, until: this.t + WALL_LIFE });
   }
   expireWalls() {
     for (let i = this.walls.length - 1; i >= 0; i--) {
       if (this.t >= this.walls[i].until) {
         const idx = this.obs.indexOf(this.walls[i].obj);
-        if (idx >= 0) this.obs.splice(idx, 1);
+        if (idx >= 0) { this.obs.splice(idx, 1); this._grid = null; }
         this.walls.splice(i, 1);
       }
     }
