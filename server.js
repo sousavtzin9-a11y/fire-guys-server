@@ -8,8 +8,19 @@ const { Matchmaker } = require('./matchmaker');
 const PORT = process.env.PORT || 3000;
 const rooms = new Rooms();
 
-// HTTP simples: serve para o Render saber que o servidor está vivo
-const server = http.createServer((req, res) => {
+// Contas e salvamento na nuvem (HTTP): /api/...
+const { createStore } = require('./store');
+const { Accounts } = require('./accounts');
+const { sendMail } = require('./mailer');
+const { createApi } = require('./api');
+const store = createStore();
+const accounts = new Accounts(store, sendMail);
+const api = createApi(accounts, store);
+if (!store.persistent) console.warn('AVISO: banco de dados NÃO permanente (' + store.kind + '). Configure UPSTASH_REDIS_REST_URL e UPSTASH_REDIS_REST_TOKEN para guardar as contas.');
+
+// HTTP: rotas /api e, nas outras, uma resposta simples para o Render saber que o servidor está vivo
+const server = http.createServer(async (req, res) => {
+  if (await api(req, res)) return;
   res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
   res.end('Fire Guys server ok');
 });
