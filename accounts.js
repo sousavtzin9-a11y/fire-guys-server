@@ -131,7 +131,7 @@ class Accounts {
     const out = JSON.parse(JSON.stringify(next)); let adj = false;
     if (!prev) return { d: out, adj };
     const min = Math.max(0, dtSec) / 60;
-    const growth = { coins: 30000 + 3000 * min, gems: 3000 + 100 * min, xp: 20000 + 2000 * min, kills: 300 + 30 * min, wins: 60 + 6 * min };
+    const growth = { coins: 30000 + 3000 * min, gems: 3000 + 100 * min, xp: 20000 + 2000 * min, kills: 300 + 30 * min, wins: 60 + 6 * min, lv: 30 + 3 * min };
     for (const k of Object.keys(growth)) {
       if (typeof prev[k] === 'number' && typeof out[k] === 'number') {
         const lim = prev[k] + growth[k];
