@@ -85,17 +85,8 @@ wss.on('connection', (ws) => {
       case 'pick':
         if (!me.roomId) return;
         return mm.onPick(me.roomId, String(m.id || '')), undefined;
-      case 'play2': {
-        const r = mm.enqueue2(me.token);
-        if (!r.ok) return send(me, { t: 'error', err: r.err });
-        return send(me, { t: 'queue', count: mm.q2.length, waited: 0, bots: 0 });
-      }
-      case 'ready2':
-        if (!me.roomId) return;
-        return mm.onDuelReady(me.roomId, me.token), undefined;
       case 'cancel':
         mm.dequeue(me.token);
-        mm.dequeue2(me.token);
         return send(me, { t: 'cancelled' });
       case 'list':
         return send(me, { t: 'rooms', rooms: rooms.list() });
@@ -157,7 +148,6 @@ wss.on('connection', (ws) => {
       }
       case 'kill':
         if (!me.roomId) return;
-        if (mm.sims.get(me.roomId)?.duel) return mm.onDuelKill(me.roomId, String(m.from || ''), String(m.target || '')), undefined;
         return broadcastRoom(me.roomId, { t: 'kill', from: String(m.from || ''), target: String(m.target || '') });
       case 'ping':
         return send(me, { t: 'pong', at: m.at });
