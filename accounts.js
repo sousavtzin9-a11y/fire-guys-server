@@ -143,6 +143,9 @@ class Accounts {
         if (k !== 'coins' && k !== 'gems' && out[k] < prev[k]) { out[k] = prev[k]; adj = true; }   // xp, abates e vitórias nunca diminuem
       }
     }
+    // as posições das skins mudaram quando algumas foram removidas: a numeração antiga e a nova não se misturam
+    if (prev.skv !== 2 && out.skv === 2) return { d: out, adj };              // primeira gravação já convertida: vale a nova
+    if (prev.skv === 2 && out.skv !== 2) { out.own = prev.own; out.sk = prev.sk; out.skv = 2; adj = true; }  // aparelho antigo: não volta a numeração antiga
     for (const k of Object.keys(prev)) {   // o que já foi comprado nunca é perdido por uma gravação antiga
       if (/own/i.test(k) && Array.isArray(prev[k])) {
         const u = new Set([...(Array.isArray(out[k]) ? out[k] : []), ...prev[k]]);
