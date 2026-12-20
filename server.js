@@ -42,6 +42,25 @@ function broadcastRoom(roomId, msg, exceptToken) {
 }
 const mm = new Matchmaker(rooms, (p, msg) => send(p, msg), (roomId, msg) => broadcastRoom(roomId, msg));
 
+// Amigos: lista, busca, solicitações, convites e status online (usa as contas e as salas)
+const { Friends, makeHandler } = require('./friends');
+function joinAndNotify(token, roomId) {      // entra na sala e avisa quem já está nela (mesmo caminho do "join")
+  const res = rooms.join(token, roomId);
+  if (!res.ok) return res;
+  const p = rooms.players.get(token);
+  send(p, { t: 'joined', room: roomId, mode: res.room.mode, roster: roster(roomId), started: res.room.started });
+  broadcastRoom(roomId, { t: 'peer_joined', token, name: p.name }, token);
+  return res;
+}
+function createAndJoin(token) { const id = rooms.createRoom('solo'); return id ? joinAndNotify(token, id) : { ok: false, err: 'modo_invalido' }; }
+const friends = new Friends(store, rooms, {
+  send: (accId, msg) => { for (const t of friends.tokensOf(accId)) send(rooms.players.get(t), msg); },
+  joinRoom: joinAndNotify, createRoom: createAndJoin,
+});
+accounts.hooks = { created: (a) => friends.idxEnsure(a), renamed: (a) => friends.idxEnsure(a) };
+
+const handleFriends = makeHandler({ friends, accounts, mm, send });
+
 function roster(roomId) {
   const r = rooms.rooms.get(roomId);
   if (!r) return [];
@@ -74,6 +93,7 @@ wss.on('connection', (ws) => {
       return;
     }
     if (!me) return; // exige hello antes do resto
+    if (m.t === 'auth' || m.t.startsWith('f_')) { handleFriends(me, m).catch(e => console.error('amigos:', e.message)); return; }
 
     switch (m.t) {
       // matchmaking: JOGAR entra na fila global; a partida junta jogadores reais e completa com bots
@@ -158,6 +178,7 @@ wss.on('connection', (ws) => {
 
   ws.on('close', () => {
     if (!me) return;
+    if (me.accId) friends.disconnect(me.accId, me.token).catch(() => {});
     mm.dequeue(me.token);
     rooms.disconnected(me.token);
     if (me.roomId) broadcastRoom(me.roomId, { t: 'peer_gone', token: me.token, name: me.name });

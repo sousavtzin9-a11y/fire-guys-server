@@ -15,6 +15,7 @@ class Accounts {
     this.store = store; this.mailer = mailer;
     this.now = opts.now || (() => Date.now());
     this.hits = new Map();   // limite de tentativas: chave -> [horários]
+    this.hooks = {};         // ganchos (ex.: o sistema de amigos indexa os nomes)
   }
 
   // ---------- limite de tentativas (login, recuperação) ----------
@@ -90,12 +91,14 @@ class Accounts {
       await this.store.del('acc:' + acc.id); await this.store.del('pid:' + acc.pid);
       return { ok: false, err: 'email_em_uso' };
     }
+    if (this.hooks.created) await this.hooks.created(acc);
     return { ok: true, token: await this.newSession(acc), account: this.view(acc), save: acc.save ? { d: acc.save, v: acc.sv } : null };
   }
   async guest({ name, save }, ip = '') {
     if (this.limited('gst:' + ip, 20, 60 * 60 * 1000)) return { ok: false, err: 'muitas_tentativas' };
     this.hit('gst:' + ip);
     const acc = await this.createAccount({ name, guest: true, save });
+    if (this.hooks.created) await this.hooks.created(acc);
     return { ok: true, token: await this.newSession(acc), account: this.view(acc), save: acc.save ? { d: acc.save, v: acc.sv } : null };
   }
   async login({ email, password }, ip = '') {
@@ -121,6 +124,7 @@ class Accounts {
     const n = cleanName(name);
     Object.assign(acc, { email: em, ph: h, salt, guest: false }); if (n.length >= 3) acc.name = n;
     await this.store.set('acc:' + acc.id, acc);
+    if (this.hooks.renamed) await this.hooks.renamed(acc);
     return { ok: true, account: this.view(acc) };
   }
 
@@ -154,7 +158,10 @@ class Accounts {
     const t = this.now();
     const { d: clean, adj } = this.sanitize(acc.save, d, acc.savedAt ? (t - acc.savedAt) / 1000 : 1e9);
     acc.save = clean; acc.sv += 1; acc.savedAt = t; if (adj) acc.flags++;
+    const nn = cleanName(clean.name), renamed = nn.length >= 3 && nn !== acc.name;   // o nome do jogo vale também para a busca de amigos
+    if (renamed) acc.name = nn;
     await this.store.set('acc:' + acc.id, acc);
+    if (renamed && this.hooks.renamed) await this.hooks.renamed(acc);
     return { ok: true, v: acc.sv, adjusted: adj, d: adj ? clean : undefined };
   }
 
