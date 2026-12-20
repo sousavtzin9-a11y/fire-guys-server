@@ -73,7 +73,7 @@ function roster(roomId) {
 // informações da sala para quem entrou (sala personalizada mostra nome, mapa, limite e código)
 function roomInfo(r) {
   if (!r.custom) return null;
-  return { name: r.name, map: r.map, max: r.max, pub: r.pub, locked: !!r.pass, owner: r.owner, code: r.id, wallInf: !!r.wallInf };
+  return { name: r.name, map: r.map, max: r.max, pub: r.pub, locked: !!r.pass, owner: r.owner, code: r.id, wallUnl: !!r.wallUnl };
 }
 
 wss.on('connection', (ws) => {
@@ -132,7 +132,7 @@ wss.on('connection', (ws) => {
       }
       case 'room_create': {
         // sala personalizada: quem cria é o dono; sem bots, limite de 2 a 16, senha opcional
-        const id = rooms.createRoom('custom', { name: m.name, map: m.map, max: m.max, pass: m.pass, pub: m.pub !== false, wallInf: m.wallInf === true });
+        const id = rooms.createRoom('custom', { name: m.name, map: m.map, max: m.max, pass: m.pass, pub: m.pub !== false, wallUnl: m.wallUnl === true });
         if (!id) return send(me, { t: 'error', err: 'modo_invalido' });
         const res = rooms.join(me.token, id);
         if (!res.ok) return send(me, { t: 'error', err: res.err });

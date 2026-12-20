@@ -97,9 +97,8 @@ class Matchmaker {
       ...bots.map((b, i) => ({ token: b.token, name: '🤖 ' + b.name, connected: true, bot: true, lox: ((i % 4) - 1.5) * 1.6, lal: (Math.floor(i / 4) % 4 - 1.5) * 2.2 })),
     ];
     const lootOut = { w: loot.w.map(i => ({ id: i.id, x: +i.x.toFixed(2), z: +i.z.toFixed(2), k: i.k })), k: loot.k.map(i => ({ id: i.id, x: +i.x.toFixed(2), z: +i.z.toFixed(2) })) };
-    const wallInf = !!(r && r.custom && r.wallInf);
-    sim.wallInf = wallInf;
-    for (const p of real) this.send(p, { t: 'start', room: id, roster, loot: lootOut, carpet, wallInf });
+    const wallUnl = !!(r && r.custom && r.wallUnl);
+    for (const p of real) this.send(p, { t: 'start', room: id, roster, loot: lootOut, carpet, wallUnl });
     return id;
   }
 
