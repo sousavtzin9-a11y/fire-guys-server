@@ -35,6 +35,7 @@ class Rooms {
       room.max = CUSTOM_MAX.includes(Number(o.max)) ? Number(o.max) : 8;
       room.pass = String(o.pass || '').slice(0, 12);
       room.pub = o.pub !== false;   // pública: aparece na lista (pode ter senha). privada: só entra pelo código da sala
+      room.wallInf = !!o.wallInf;   // barreira infinita: as barreiras dos jogadores não somem
       room.owner = null;
     }
     this.rooms.set(id, room);
@@ -100,7 +101,7 @@ class Rooms {
   // salas personalizadas públicas, para a lista "SALAS"
   listPublic() {
     return [...this.rooms.values()].filter(r => r.custom && r.pub && !r.started && r.players.size > 0).map(r => ({
-      id: r.id, name: r.name, map: r.map, count: r.players.size, max: r.max, locked: !!r.pass,
+      id: r.id, name: r.name, map: r.map, count: r.players.size, max: r.max, locked: !!r.pass, wallInf: !!r.wallInf,
       owner: (this.players.get(r.owner) || {}).name || '?'
     }));
   }

@@ -37,6 +37,7 @@ class BotSim {
     this.obs = obstacles.slice();   // mapa da ilha (depois entram as barricadas)
     this._grid = null;
     this.walls = [];                // {obj, until}
+    this.wallInf = false;           // sala com barreira infinita
     this.zoneFn = (t) => Math.max(8, 180 - Math.max(0, t - 14) * 1.2);   // mesmo encolhimento do jogo
     this.bots = bots.map((b, i) => ({
       token: b.token, name: b.name, x: b.x, z: b.z, a: 0, hp: BOT_HP,
@@ -89,6 +90,7 @@ class BotSim {
     const obj = { x, z, hw, hd, h: 3, wall: true };
     this.obs.push(obj);
     this._grid = null;
+    if (this.wallInf) return;                       // barreira infinita: fica até o fim da partida
     this.walls.push({ obj, until: this.t + WALL_LIFE });
   }
   expireWalls() {
