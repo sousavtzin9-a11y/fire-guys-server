@@ -186,7 +186,7 @@ wss.on('connection', (ws) => {
         }
         const target = rooms.players.get(String(m.target || ''));
         if (!target || target.roomId !== me.roomId) return;
-        const dmg = Math.max(0, Math.min(60, Number(m.dmg) || 0)); // limite por tiro
+        const dmg = Math.max(0, Math.min(200, Number(m.dmg) || 0)); // limite por tiro (a sniper causa até 110, ou mais no headshot)
         return broadcastRoom(me.roomId, { t: 'hit', from: me.token, target: target.token, dmg, hs: !!m.hs });
       }
       case 'wall': {
@@ -194,7 +194,7 @@ wss.on('connection', (ws) => {
         if (!me.roomId) return;
         const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Number(v) || 0));
         mm.onWall(me.roomId, clamp(m.x, -150, 150), clamp(m.z, -150, 150), clamp(m.hw, .3, 3), clamp(m.hd, .3, 3)); // os bots respeitam a barricada
-        return broadcastRoom(me.roomId, { t: 'wall', token: me.token, x: clamp(m.x, -150, 150), z: clamp(m.z, -150, 150), hw: clamp(m.hw, .3, 3), hd: clamp(m.hd, .3, 3), k: clamp(m.k, 0, 9) | 0 }, me.token);
+        return broadcastRoom(me.roomId, { t: 'wall', token: me.token, x: clamp(m.x, -150, 150), z: clamp(m.z, -150, 150), hw: clamp(m.hw, .3, 3), hd: clamp(m.hd, .3, 3), k: clamp(m.k, 0, 19) | 0 }, me.token);
       }
       case 'kill':
         if (!me.roomId) return;
