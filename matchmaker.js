@@ -70,7 +70,8 @@ class Matchmaker {
     const r = this.rooms.rooms.get(id);
     if (!roomId) for (const e of entries) this.rooms.join(e.token, id);
     const real = entries.map(e => this.rooms.players.get(e.token));
-    const botCount = Math.max(0, MAX - real.length);
+    // sala personalizada: nunca tem bots (só jogadores reais). Salas de sempre completam até o máximo.
+    const botCount = r && r.custom ? 0 : Math.max(0, MAX - real.length);
     const bots = [];
     for (let i = 0; i < botCount; i++) {
       this.botSeq++;

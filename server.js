@@ -44,11 +44,11 @@ const mm = new Matchmaker(rooms, (p, msg) => send(p, msg), (roomId, msg) => broa
 
 // Amigos: lista, busca, solicitações, convites e status online (usa as contas e as salas)
 const { Friends, makeHandler } = require('./friends');
-function joinAndNotify(token, roomId) {      // entra na sala e avisa quem já está nela (mesmo caminho do "join")
-  const res = rooms.join(token, roomId);
+function joinAndNotify(token, roomId, invite = false) {   // entra na sala e avisa quem já está nela (convite de amigo entra mesmo com senha)
+  const res = rooms.join(token, roomId, '', invite);
   if (!res.ok) return res;
   const p = rooms.players.get(token);
-  send(p, { t: 'joined', room: roomId, mode: res.room.mode, roster: roster(roomId), started: res.room.started });
+  send(p, { t: 'joined', room: roomId, mode: res.room.mode, roster: roster(roomId), started: res.room.started, custom: roomInfo(res.room) });
   broadcastRoom(roomId, { t: 'peer_joined', token, name: p.name }, token);
   return res;
 }
@@ -66,8 +66,14 @@ function roster(roomId) {
   if (!r) return [];
   return [...r.players].map(t => {
     const p = rooms.players.get(t);
-    return { token: t, name: p.name, connected: p.connected };
+    return { token: t, name: p.name, connected: p.connected, owner: !!r.custom && r.owner === t };
   });
+}
+
+// informações da sala para quem entrou (sala personalizada mostra nome, mapa, limite e código)
+function roomInfo(r) {
+  if (!r.custom) return null;
+  return { name: r.name, map: r.map, max: r.max, pub: r.pub, locked: !!r.pass, owner: r.owner, code: r.id };
 }
 
 wss.on('connection', (ws) => {
@@ -117,23 +123,47 @@ wss.on('connection', (ws) => {
           ? (() => { const id = rooms.createRoom(m.mode); return id ? rooms.join(me.token, id) : { ok: false, err: 'modo_invalido' }; })()
           : m.t === 'quick'
             ? rooms.quick(me.token, m.mode)
-            : rooms.join(me.token, String(m.room || ''));
+            : rooms.join(me.token, String(m.room || ''), String(m.pass || ''));
         if (!res.ok) return send(me, { t: 'error', err: res.err });
         const id = res.room.id;
-        send(me, { t: 'joined', room: id, mode: res.room.mode, roster: roster(id), started: res.room.started });
+        send(me, { t: 'joined', room: id, mode: res.room.mode, roster: roster(id), started: res.room.started, custom: roomInfo(res.room) });
+        broadcastRoom(id, { t: 'peer_joined', token: me.token, name: me.name }, me.token);
+        return;
+      }
+      case 'room_create': {
+        // sala personalizada: quem cria é o dono; sem bots, limite de 2 a 16, senha opcional
+        const id = rooms.createRoom('custom', { name: m.name, map: m.map, max: m.max, pass: m.pass, pub: m.pub !== false });
+        if (!id) return send(me, { t: 'error', err: 'modo_invalido' });
+        const res = rooms.join(me.token, id);
+        if (!res.ok) return send(me, { t: 'error', err: res.err });
+        return send(me, { t: 'joined', room: id, mode: 'custom', roster: roster(id), started: false, custom: roomInfo(res.room) });
+      }
+      case 'room_list':
+        return send(me, { t: 'room_list', rooms: rooms.listPublic() });
+      case 'room_join': {
+        // entra pelo código da sala (pública ou privada) e pela senha, se tiver
+        const res = rooms.join(me.token, String(m.room || '').toUpperCase(), String(m.pass || ''));
+        if (!res.ok) return send(me, { t: 'error', err: res.err });
+        const id = res.room.id;
+        send(me, { t: 'joined', room: id, mode: res.room.mode, roster: roster(id), started: res.room.started, custom: roomInfo(res.room) });
         broadcastRoom(id, { t: 'peer_joined', token: me.token, name: me.name }, me.token);
         return;
       }
       case 'leave': {
         const id = me.roomId;
         rooms.leave(me.token);
-        if (id) broadcastRoom(id, { t: 'peer_left', token: me.token, name: me.name });
+        if (id) {
+          broadcastRoom(id, { t: 'peer_left', token: me.token, name: me.name });
+          const rr = rooms.rooms.get(id);
+          if (rr && rr.custom) broadcastRoom(id, { t: 'room_owner', owner: rr.owner });   // se o dono saiu, todos veem o novo dono
+        }
         return send(me, { t: 'left' });
       }
       case 'start': {
         const r = rooms.roomOf(me.token);
         if (!r || r.players.size < 2) return send(me, { t: 'error', err: 'precisa_de_2_jogadores' });
         if (r.started) return send(me, { t: 'error', err: 'partida_em_andamento' });
+        if (r.custom && r.owner !== me.token) return send(me, { t: 'error', err: 'so_o_dono_inicia' });
         // a sala manual usa o mesmo início da busca: bots, tapete e itens iguais para todos
         const entries = [...r.players].map(t => ({ token: t }));
         mm.startMatch(entries, r.id);

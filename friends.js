@@ -158,7 +158,7 @@ class Friends {
     }
     if (!room) return { ok: false, err: 'sala_indisponivel' };
     if (room.started) return { ok: false, err: 'partida_em_andamento' };
-    if (room.players.size >= MODES[room.mode]) return { ok: false, err: 'sala_cheia' };
+    if (room.players.size >= (room.custom ? room.max : MODES[room.mode])) return { ok: false, err: 'sala_cheia' };
     const exp = this.now() + INVITE_MS;
     this.invites.set(tid + ':' + selfId, { room: room.id, exp });
     this.send(tid, { t: 'f_inv', from: await this.profile(selfId), room: room.id, exp });
@@ -173,8 +173,8 @@ class Friends {
     const room = this.rooms.rooms.get(inv.room);
     if (!room) return { ok: false, err: 'sala_indisponivel' };
     if (room.started) return { ok: false, err: 'partida_em_andamento' };
-    if (!room.players.has(token) && room.players.size >= MODES[room.mode]) return { ok: false, err: 'sala_cheia' };
-    const r = this.joinRoom(token, inv.room);
+    if (!room.players.has(token) && room.players.size >= (room.custom ? room.max : MODES[room.mode])) return { ok: false, err: 'sala_cheia' };
+    const r = this.joinRoom(token, inv.room, true);   // convite de amigo: entra mesmo com senha
     if (!r.ok) return { ok: false, err: r.err };
     this.send(fid, { t: 'f_inv_ok', id: (await this.acct(selfId)).pid });
     return { ok: true, room: inv.room };
