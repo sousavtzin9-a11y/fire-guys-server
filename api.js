@@ -23,7 +23,7 @@ function createApi(accounts, store) {
     if (req.method === 'OPTIONS') { res.writeHead(204, CORS); res.end(); return true; }
     try {
       const p = url.pathname, m = req.method, ip = ipOf(req);
-      if (p === '/api/status' && m === 'GET') return reply(res, { ok: true, db: store.kind, persistent: !!store.persistent }), true;
+      if (p === '/api/status' && m === 'GET') return reply(res, { ok: true, db: store.kind, persistent: !!store.persistent, mapas: ['ilha', 'cidade'] }), true;   // mapas: mostra se o servidor já aceita a Cidade Nova
       const body = m === 'GET' ? {} : await readBody(req);
       if (p === '/api/register' && m === 'POST') return reply(res, await accounts.register(body, ip)), true;
       if (p === '/api/guest' && m === 'POST') return reply(res, await accounts.guest(body, ip)), true;

@@ -1,6 +1,6 @@
 // Lógica pura de salas, matchmaking e reconexão (sem rede, testável sozinha).
 const MODES = { solo: 16, '4v4': 8, custom: 16 };   // custom: sala personalizada (limite por sala, até 16)
-const CUSTOM_MAPS = ['ilha'];
+const CUSTOM_MAPS = ['ilha', 'cidade'];
 const CUSTOM_MAX = [2, 4, 6, 8, 10, 12, 14, 16];
 const RECONNECT_MS = 60000;
 

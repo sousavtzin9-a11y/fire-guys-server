@@ -2,6 +2,8 @@
 // Lógica pura: recebe o Rooms e funções de envio, por isso pode ser testada sem rede.
 const { BotSim } = require('./bots');
 const { buildIslandObstacles } = require('./island');
+const CIDADE_OBS = require('./map_cidade');
+const mapObstacles = (map) => (map === 'cidade' ? CIDADE_OBS.map(o => Object.assign({}, o)) : buildIslandObstacles());
 
 
 const MAX = 16;             // participantes por partida
@@ -65,6 +67,15 @@ class Matchmaker {
   }
 
   // roomId: sala que já existe (criada manualmente); sem roomId, cria uma sala nova para a busca
+  // ponto sorteado que não cai dentro de prédio, caixa, árvore ou pedra
+  freeSpot(sim, lim, lz = lim) {
+    for (let i = 0; i < 60; i++) {
+      const x = (this.rng() * 2 - 1) * lim, z = (this.rng() * 2 - 1) * lz;
+      if (!sim.blocked(x, z, 1)) return { x, z };
+    }
+    return { x: 0, z: 0 };
+  }
+
   startMatch(entries, roomId = null) {
     const id = roomId || this.rooms.createRoom('solo');
     const r = this.rooms.rooms.get(id);
@@ -78,14 +89,19 @@ class Matchmaker {
       bots.push({ token: 'bot' + this.botSeq, name: BOT_NAMES[i % BOT_NAMES.length], sk: Math.floor(this.rng() * 4) });
     }
     const lim = 100;
-    const pts = bots.map(b => ({ ...b, x: (this.rng() * 2 - 1) * lim, z: (this.rng() * 2 - 1) * lim }));
+    // sala personalizada: o mapa da sala. Busca rápida (Jogar): sorteia 50% Ilha e 50% Cidade Nova. Sala normal: Ilha.
+    const mapId = r && r.custom ? r.map : (roomId ? 'ilha' : (this.rng() < 0.5 ? 'ilha' : 'cidade'));
+    const bx = mapId === 'cidade' ? CIDADE_OBS.BOUNDS.x : lim, bz = mapId === 'cidade' ? CIDADE_OBS.BOUNDS.z : lim;
+    const pts = bots.map(b => ({ ...b, x: (this.rng() * 2 - 1) * bx, z: (this.rng() * 2 - 1) * bz }));
     const z0 = (this.rng() * 2 - 1) * 50, z1 = (this.rng() * 2 - 1) * 50;
     const carpet = { cs: { x: -100, z: z0 }, ce: { x: 100, z: z1 } };
-    const sim = new BotSim(pts, this.rng, carpet, buildIslandObstacles());
+    const sim = new BotSim(pts, this.rng, carpet, mapObstacles(mapId));
     // armas e kits do mapa: o servidor é a fonte da verdade, todos veem os mesmos itens
     const loot = { w: [], k: [] };
-    for (let i = 0; i < 40; i++) loot.w.push({ id: 'w' + i, x: (this.rng() * 2 - 1) * lim, z: (this.rng() * 2 - 1) * lim, k: Math.floor(this.rng() * 5), taken: false });
-    for (let i = 0; i < 30; i++) loot.k.push({ id: 'k' + i, x: (this.rng() * 2 - 1) * lim, z: (this.rng() * 2 - 1) * lim, taken: false });
+    const lz = mapId === 'cidade' ? CIDADE_OBS.BOUNDS.z : lim;
+    const lx = mapId === 'cidade' ? CIDADE_OBS.BOUNDS.x : lim;
+    for (let i = 0; i < 40; i++) { const p = this.freeSpot(sim, lx, lz); loot.w.push({ id: 'w' + i, x: p.x, z: p.z, k: Math.floor(this.rng() * 5), taken: false }); }
+    for (let i = 0; i < 30; i++) { const p = this.freeSpot(sim, lx, lz); loot.k.push({ id: 'k' + i, x: p.x, z: p.z, taken: false }); }
     const humans = new Map();
     for (const p of real) humans.set(p.token, { token: p.token, x: (this.rng() * 2 - 1) * lim, z: (this.rng() * 2 - 1) * lim, alive: true });
     this.sims.set(id, { sim, humans, loot, carpet });
@@ -98,7 +114,8 @@ class Matchmaker {
     ];
     const lootOut = { w: loot.w.map(i => ({ id: i.id, x: +i.x.toFixed(2), z: +i.z.toFixed(2), k: i.k })), k: loot.k.map(i => ({ id: i.id, x: +i.x.toFixed(2), z: +i.z.toFixed(2) })) };
     const wallUnl = !!(r && r.custom && r.wallUnl);
-    for (const p of real) this.send(p, { t: 'start', room: id, roster, loot: lootOut, carpet, wallUnl });
+    const mapOut = mapId;
+    for (const p of real) this.send(p, { t: 'start', room: id, roster, loot: lootOut, carpet, wallUnl, map: mapOut });
     return id;
   }
 
