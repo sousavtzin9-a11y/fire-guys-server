@@ -3,7 +3,7 @@
 const LIMIT = 114;
 const BOT_HP = 200;
 const CARPET_S = 12;
-const DMG = [12, 14, 16, 22, 60];   // pistola, UMP, AK, espingarda, sniper
+const DMG = [12, 14, 16, 22, 60, 70];   // pistola, UMP, AK, espingarda, sniper, Desert Eagle
 const LOW_HP = 60;
 const KIT_HEAL = 60;
 const FALL_S = 1.6;
