@@ -97,11 +97,12 @@ class Matchmaker {
     const carpet = { cs: { x: -100, z: z0 }, ce: { x: 100, z: z1 } };
     const sim = new BotSim(pts, this.rng, carpet, mapObstacles(mapId));
     // armas e kits do mapa: o servidor é a fonte da verdade, todos veem os mesmos itens
-    const loot = { w: [], k: [] };
+    const loot = { w: [], k: [], s: [] };
     const lz = mapId === 'cidade' ? CIDADE_OBS.BOUNDS.z : lim;
     const lx = mapId === 'cidade' ? CIDADE_OBS.BOUNDS.x : lim;
-    for (let i = 0; i < 40; i++) { const p = this.freeSpot(sim, lx, lz); loot.w.push({ id: 'w' + i, x: p.x, z: p.z, k: Math.floor(this.rng() * 5), taken: false }); }
+    for (let i = 0; i < 40; i++) { const p = this.freeSpot(sim, lx, lz); loot.w.push({ id: 'w' + i, x: p.x, z: p.z, k: Math.floor(this.rng() * 6), taken: false }); }
     for (let i = 0; i < 30; i++) { const p = this.freeSpot(sim, lx, lz); loot.k.push({ id: 'k' + i, x: p.x, z: p.z, taken: false }); }
+    for (let i = 0; i < 22; i++) { const p = this.freeSpot(sim, lx, lz); loot.s.push({ id: 's' + i, x: p.x, z: p.z, taken: false }); }   // escudos no chão (só jogadores pegam)
     const humans = new Map();
     for (const p of real) humans.set(p.token, { token: p.token, x: (this.rng() * 2 - 1) * lim, z: (this.rng() * 2 - 1) * lim, alive: true });
     this.sims.set(id, { sim, humans, loot, carpet });
@@ -112,7 +113,7 @@ class Matchmaker {
       // faixa de cada bot no avião: a mesma que o servidor usa (lox = lateral, lal = à frente/atrás)
       ...bots.map((b, i) => ({ token: b.token, name: '🤖 ' + b.name, connected: true, bot: true, lox: ((i % 4) - 1.5) * 1.6, lal: (Math.floor(i / 4) % 4 - 1.5) * 2.2 })),
     ];
-    const lootOut = { w: loot.w.map(i => ({ id: i.id, x: +i.x.toFixed(2), z: +i.z.toFixed(2), k: i.k })), k: loot.k.map(i => ({ id: i.id, x: +i.x.toFixed(2), z: +i.z.toFixed(2) })) };
+    const lootOut = { w: loot.w.map(i => ({ id: i.id, x: +i.x.toFixed(2), z: +i.z.toFixed(2), k: i.k })), k: loot.k.map(i => ({ id: i.id, x: +i.x.toFixed(2), z: +i.z.toFixed(2) })), s: loot.s.map(i => ({ id: i.id, x: +i.x.toFixed(2), z: +i.z.toFixed(2) })) };
     const wallUnl = !!(r && r.custom && r.wallUnl);
     const mapOut = mapId;
     for (const p of real) this.send(p, { t: 'start', room: id, roster, loot: lootOut, carpet, wallUnl, map: mapOut });
@@ -146,7 +147,7 @@ class Matchmaker {
   onPick(roomId, id) {
     const s = this.sims.get(roomId);
     if (!s) return false;
-    const it = s.loot.w.find(i => i.id === id) || s.loot.k.find(i => i.id === id);
+    const it = s.loot.w.find(i => i.id === id) || s.loot.k.find(i => i.id === id) || (s.loot.s || []).find(i => i.id === id);
     if (!it || it.taken) return false;
     it.taken = true;
     this.broadcastRoom(roomId, { t: 'loot_gone', id });
