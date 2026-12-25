@@ -3,7 +3,8 @@
 const { BotSim } = require('./bots');
 const { buildIslandObstacles } = require('./island');
 const CIDADE_OBS = require('./map_cidade');
-const mapObstacles = (map) => (map === 'cidade' ? CIDADE_OBS.map(o => Object.assign({}, o)) : buildIslandObstacles());
+const EXTRA = { cidade: CIDADE_OBS, base: require('./map_base') };
+const mapObstacles = (map) => (EXTRA[map] ? EXTRA[map].map(o => Object.assign({}, o)) : buildIslandObstacles());
 
 
 const MAX = 16;             // participantes por partida
@@ -90,16 +91,16 @@ class Matchmaker {
     }
     const lim = 100;
     // sala personalizada: o mapa da sala. Busca rápida (Jogar): sorteia 50% Ilha e 50% Cidade Nova. Sala normal: Ilha.
-    const mapId = r && r.custom ? r.map : (roomId && !(r && r.duo) ? 'ilha' : (this.rng() < 0.5 ? 'ilha' : 'cidade'));
-    const bx = mapId === 'cidade' ? CIDADE_OBS.BOUNDS.x : lim, bz = mapId === 'cidade' ? CIDADE_OBS.BOUNDS.z : lim;
+    const mapId = r && r.custom ? r.map : (roomId && !(r && r.duo) ? 'ilha' : ['ilha', 'cidade', 'base'][Math.floor(this.rng() * 3)]);
+    const bx = EXTRA[mapId] ? EXTRA[mapId].BOUNDS.x : lim, bz = EXTRA[mapId] ? EXTRA[mapId].BOUNDS.z : lim;
     const pts = bots.map(b => ({ ...b, x: (this.rng() * 2 - 1) * bx, z: (this.rng() * 2 - 1) * bz }));
     const z0 = (this.rng() * 2 - 1) * 50, z1 = (this.rng() * 2 - 1) * 50;
     const carpet = { cs: { x: -100, z: z0 }, ce: { x: 100, z: z1 } };
     const sim = new BotSim(pts, this.rng, carpet, mapObstacles(mapId));
     // armas e kits do mapa: o servidor é a fonte da verdade, todos veem os mesmos itens
     const loot = { w: [], k: [], s: [] };
-    const lz = mapId === 'cidade' ? CIDADE_OBS.BOUNDS.z : lim;
-    const lx = mapId === 'cidade' ? CIDADE_OBS.BOUNDS.x : lim;
+    const lz = bz;
+    const lx = bx;
     for (let i = 0; i < 40; i++) { const p = this.freeSpot(sim, lx, lz); loot.w.push({ id: 'w' + i, x: p.x, z: p.z, k: Math.floor(this.rng() * 6), taken: false }); }
     for (let i = 0; i < 30; i++) { const p = this.freeSpot(sim, lx, lz); loot.k.push({ id: 'k' + i, x: p.x, z: p.z, taken: false }); }
     for (let i = 0; i < 22; i++) { const p = this.freeSpot(sim, lx, lz); loot.s.push({ id: 's' + i, x: p.x, z: p.z, taken: false }); }   // escudos no chão (só jogadores pegam)
@@ -117,7 +118,8 @@ class Matchmaker {
     const wallUnl = !!(r && r.custom && r.wallUnl);
     const mapOut = mapId;
     if (r && r.duo) { roster.forEach((e, i) => { e.team = i >> 1; }); sim.team = new Map(roster.map(e => [e.token, e.team])); }
-    for (const p of real) this.send(p, { t: 'start', room: id, roster, loot: lootOut, carpet, wallUnl, map: mapOut });
+    if (sim.team) sim.rev = [[-45, 20], [45, -20]].map(([x, z]) => { for (let d = 0; d < 30; d++) for (let k = 0; k < 8; k++) { const a = x + d * Math.cos(k * .785), b = z + d * Math.sin(k * .785); if (!sim.blocked(a, b, 2)) return { x: +a.toFixed(1), z: +b.toFixed(1) }; } return { x, z }; });
+    for (const p of real) this.send(p, { t: 'start', room: id, roster, loot: lootOut, carpet, wallUnl, map: mapOut, rev: sim.rev });
     return id;
   }
 
@@ -157,11 +159,32 @@ class Matchmaker {
   }
 
   // avança a simulação dos bots (chamado a cada 100 ms)
+  // duplas: o parceiro vivo fica 15 s num ponto de resgate e o morto volta, caindo do céu
+  tickRevive(id, s, dt) {
+    const all = [...[...s.humans].map(([token, o]) => ({ token, o })), ...s.sim.bots.map(o => ({ token: o.token, o }))];
+    s.revT = s.revT || new Map();
+    for (const d of all) {
+      if (d.o.alive !== false) { s.revT.delete(d.token); continue; }
+      const team = s.sim.team.get(d.token);
+      const mate = all.find(m => m.token !== d.token && s.sim.team.get(m.token) === team && m.o.alive !== false && !m.o.onC);
+      const pt = mate && s.sim.rev.find(p => Math.hypot(p.x - mate.o.x, p.z - mate.o.z) <= 4);
+      const before = s.revT.get(d.token) || 0, t = pt ? before + dt : 0;
+      s.revT.set(d.token, t);
+      if (Math.ceil(t) !== Math.ceil(before)) this.broadcastRoom(id, { t: 'rev_p', id: d.token, by: mate && mate.token, left: t ? Math.ceil(15 - t) : 0 });
+      if (t >= 15) {
+        Object.assign(d.o, { alive: true, hp: 200, x: pt.x, z: pt.z });
+        s.revT.delete(d.token);
+        this.broadcastRoom(id, { t: 'revive', id: d.token, x: pt.x, z: pt.z });
+      }
+    }
+  }
+
   tickBots(dt) {
     for (const [id, s] of [...this.sims]) {
       // sem jogadores reais na sala: encerra a partida e os bots param de rodar
       const alive = [...this.rooms.rooms.get(id)?.players || []].some(t => this.rooms.players.get(t)?.connected);
       if (!alive) { this.sims.delete(id); if (this.rooms.rooms.has(id)) this.rooms.rooms.delete(id); continue; }
+      if (s.sim.team) this.tickRevive(id, s, dt);
       const humans = [...s.humans.values()];
       // jogadores reais que saíram não aparecem mais como alvo
       for (const [tok, h] of s.humans) {

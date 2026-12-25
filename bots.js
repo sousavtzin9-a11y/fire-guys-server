@@ -4,7 +4,7 @@ const LIMIT = 114;
 const BOT_HP = 200;
 const CARPET_S = 12;
 const DMG = [12, 14, 16, 22, 60, 70];   // pistola, UMP, AK, espingarda, sniper, Desert Eagle
-const LOW_HP = 60;
+const LOW_HP = 90;
 const KIT_HEAL = 60;
 const FALL_S = 1.6;
 const JUMP_MIN = 2, JUMP_MAX = 10;
@@ -178,30 +178,30 @@ class BotSim {
       const ally = x => !!this.team && this.team.get(x.token) === this.team.get(b.token);
       const pool = humans.filter(h => h.alive && !h.onC && !ally(h))
         .concat(this.bots.filter(o => o.alive && o.landed && o !== b && !ally(o)).map(o => ({ token: o.token, x: o.x, z: o.z, alive: true, bot: true, hp: o.hp })));
-      let best = null, bs = Infinity, bd = 70, seen = false;
+      let best = null, bs = Infinity, bd = 90, seen = false;
       for (const h of pool) {
         const d = Math.hypot(h.x - b.x, h.z - b.z);
-        if (d >= 70) continue;
-        const clear = d < 60 && this.clearLine(b.x, b.z, h.x, h.z);
+        if (d >= 90) continue;
+        const clear = d < 75 && this.clearLine(b.x, b.z, h.x, h.z);
         const score = d + (clear ? 0 : 14) + (h.hp !== undefined ? h.hp * 0.05 : 0) + (b.target === h.token ? -4 : 0);
         if (score < bs) { bs = score; best = h; bd = d; seen = clear; }
       }
       if (best) {
-        if (b.target !== best.token) { b.target = best.token; b.reactT = 0.35 + this.rng() * 0.3; } // tempo de reação
+        if (b.target !== best.token) { b.target = best.token; b.reactT = 0.18 + this.rng() * 0.17; } // tempo de reação
         b.reactT = Math.max(0, (b.reactT || 0) - dt);
         b.a = Math.atan2(best.x - b.x, best.z - b.z);
-        if (b.hp < 40 && bd < 25) {
+        if (b.hp < 60 && bd < 28) {
           // pouca vida e inimigo perto: recua
           this.stepTo(b, b.x - (best.x - b.x), b.z - (best.z - b.z), 4.5, dt);
-        } else if (seen && bd < 32) {
+        } else if (seen && bd < 40) {
           // atira enquanto se mexe de lado, trocando de direção de vez em quando
-          if (!b.strafeT || b.strafeT <= 0) { b.strafeDir = this.rng() < 0.5 ? 1 : -1; b.strafeT = 0.8 + this.rng() * 1.2; }
+          if (!b.strafeT || b.strafeT <= 0) { b.strafeDir = this.rng() < 0.5 ? 1 : -1; b.strafeT = 0.35 + this.rng() * 0.6; }
           b.strafeT -= dt;
           const px = -(best.z - b.z) / (bd || 1), pz = (best.x - b.x) / (bd || 1);
-          this.stepTo(b, b.x + px * b.strafeDir * 4, b.z + pz * b.strafeDir * 4, 3.5, dt);
+          this.stepTo(b, b.x + px * b.strafeDir * 4, b.z + pz * b.strafeDir * 4, 5.2, dt);
         } else if (bd >= 6) {
           // sem linha de tiro: aproxima
-          this.stepTo(b, best.x, best.z, 4.5, dt);
+          this.stepTo(b, best.x, best.z, 5.8, dt);
         }
       } else {
         if (!b.wp || Math.hypot(b.wp.x - b.x, b.wp.z - b.z) < 2 || this.rng() < 0.002) b.wp = this.randomPoint();
@@ -211,13 +211,14 @@ class BotSim {
       // tiro: só com arma, linha livre e depois do tempo de reação
       b.cd -= dt;
       const muzzleFree = !this.blocked(b.x + Math.sin(b.a) * 1.0, b.z + Math.cos(b.a) * 1.0, 0.2);
-      if (b.w >= 0 && best && seen && muzzleFree && bd < 60 && b.cd <= 0 && (b.reactT || 0) <= 0) {
-        b.cd = (b.w === 4 ? 1.6 : 0.9) + this.rng() * 0.4;
-        const acc = Math.max(0.15, 0.75 - bd / 100);
+      if (b.w >= 0 && best && seen && muzzleFree && bd < 75 && b.cd <= 0 && (b.reactT || 0) <= 0) {
+        b.cd = [0.55, 0.38, 0.48, 0.85, 1.5, 0.65][b.w] + this.rng() * 0.2;
+        const acc = Math.max(0.28, 0.85 - bd / 130);
         events.push({ t: 'shot', token: b.token, a: +b.a.toFixed(3), pit: 0, w: b.w, x: +b.x.toFixed(2), y: 1.5, z: +b.z.toFixed(2) });
         if (this.rng() < acc) {
-          const dmg = DMG[b.w] + Math.floor(this.rng() * 4);
-          events.push({ t: 'hit', from: b.token, target: best.token, dmg, hs: false });
+          const hs = this.rng() < 0.1;   // às vezes acerta a cabeça
+          const dmg = Math.round((DMG[b.w] + Math.floor(this.rng() * 4)) * (hs ? 1.8 : 1));
+          events.push({ t: 'hit', from: b.token, target: best.token, dmg, hs });
           if (best.bot && this.damage(best.token, dmg)) events.push({ t: 'kill', from: b.token, target: best.token });
         }
       }
