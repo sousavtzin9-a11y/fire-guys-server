@@ -175,8 +175,9 @@ class BotSim {
         continue;
       }
       // 3) combate: escolhe o alvo (perto, com linha de tiro livre, e fraco de preferência)
-      const pool = humans.filter(h => h.alive && !h.onC)
-        .concat(this.bots.filter(o => o.alive && o.landed && o !== b).map(o => ({ token: o.token, x: o.x, z: o.z, alive: true, bot: true, hp: o.hp })));
+      const ally = x => !!this.team && this.team.get(x.token) === this.team.get(b.token);
+      const pool = humans.filter(h => h.alive && !h.onC && !ally(h))
+        .concat(this.bots.filter(o => o.alive && o.landed && o !== b && !ally(o)).map(o => ({ token: o.token, x: o.x, z: o.z, alive: true, bot: true, hp: o.hp })));
       let best = null, bs = Infinity, bd = 70, seen = false;
       for (const h of pool) {
         const d = Math.hypot(h.x - b.x, h.z - b.z);

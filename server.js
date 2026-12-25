@@ -136,7 +136,17 @@ wss.on('connection', (ws) => {
         if (!id) return send(me, { t: 'error', err: 'modo_invalido' });
         const res = rooms.join(me.token, id);
         if (!res.ok) return send(me, { t: 'error', err: res.err });
+        res.room.duo = m.duo === true;
         return send(me, { t: 'joined', room: id, mode: 'custom', roster: roster(id), started: false, custom: roomInfo(res.room) });
+      }
+      case 'duo_start': {   // partida normal em dupla: com o amigo da sala, ou com um bot de parceiro
+        let r = rooms.roomOf(me.token);
+        if (r && (r.custom || r.players.size > 2)) return send(me, { t: 'error', err: 'sala_cheia' });
+        if (!r) { rooms.join(me.token, rooms.createRoom('solo')); r = rooms.roomOf(me.token); }
+        const s = mm.sims.get(r.id);
+        if (r.started && s && [...s.humans.values()].some(h => h.alive && h.token !== me.token)) return send(me, { t: 'error', err: 'partida_em_andamento' });
+        r.started = false; r.duo = true;
+        return mm.startMatch([...r.players].map(token => ({ token })), r.id);
       }
       case 'room_list':
         return send(me, { t: 'room_list', rooms: rooms.listPublic() });

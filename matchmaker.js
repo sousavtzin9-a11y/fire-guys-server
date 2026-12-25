@@ -90,7 +90,7 @@ class Matchmaker {
     }
     const lim = 100;
     // sala personalizada: o mapa da sala. Busca rápida (Jogar): sorteia 50% Ilha e 50% Cidade Nova. Sala normal: Ilha.
-    const mapId = r && r.custom ? r.map : (roomId ? 'ilha' : (this.rng() < 0.5 ? 'ilha' : 'cidade'));
+    const mapId = r && r.custom ? r.map : (roomId && !(r && r.duo) ? 'ilha' : (this.rng() < 0.5 ? 'ilha' : 'cidade'));
     const bx = mapId === 'cidade' ? CIDADE_OBS.BOUNDS.x : lim, bz = mapId === 'cidade' ? CIDADE_OBS.BOUNDS.z : lim;
     const pts = bots.map(b => ({ ...b, x: (this.rng() * 2 - 1) * bx, z: (this.rng() * 2 - 1) * bz }));
     const z0 = (this.rng() * 2 - 1) * 50, z1 = (this.rng() * 2 - 1) * 50;
@@ -116,6 +116,7 @@ class Matchmaker {
     const lootOut = { w: loot.w.map(i => ({ id: i.id, x: +i.x.toFixed(2), z: +i.z.toFixed(2), k: i.k })), k: loot.k.map(i => ({ id: i.id, x: +i.x.toFixed(2), z: +i.z.toFixed(2) })), s: loot.s.map(i => ({ id: i.id, x: +i.x.toFixed(2), z: +i.z.toFixed(2) })) };
     const wallUnl = !!(r && r.custom && r.wallUnl);
     const mapOut = mapId;
+    if (r && r.duo) { roster.forEach((e, i) => { e.team = i >> 1; }); sim.team = new Map(roster.map(e => [e.token, e.team])); }
     for (const p of real) this.send(p, { t: 'start', room: id, roster, loot: lootOut, carpet, wallUnl, map: mapOut });
     return id;
   }
@@ -131,6 +132,7 @@ class Matchmaker {
   onHit(roomId, fromToken, targetToken, dmg) {
     const s = this.sims.get(roomId);
     if (!s || !s.sim.has(targetToken)) return false;
+    if (s.sim.team && s.sim.team.get(fromToken) === s.sim.team.get(targetToken)) return false;   // sem fogo amigo
     const died = s.sim.damage(targetToken, dmg);
     if (died) this.broadcastRoom(roomId, { t: 'kill', from: fromToken, target: targetToken });
     return died;
