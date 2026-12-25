@@ -179,6 +179,9 @@ wss.on('connection', (ws) => {
         return broadcastRoom(me.roomId, { t: 'shot', token: me.token, a: m.a, pit: m.pit, w: m.w, x: m.x, y: m.y, z: m.z }, me.token);
       case 'hit': {
         if (!me.roomId) return;
+        // anti-trapaça: no máximo 30 acertos por segundo por jogador
+        if (!me.hitW || Date.now() - me.hitW > 1000) { me.hitW = Date.now(); me.hitN = 0; }
+        if (++me.hitN > 30) return;
         const dmgBot = Math.max(0, Math.min(200, Number(m.dmg) || 0)); // bot tem 200 de vida: um tiro forte pode matar de uma vez
         if (String(m.target || '').startsWith('bot')) { // acerto em bot: o servidor controla a vida do bot
           mm.onHit(me.roomId, me.token, String(m.target), dmgBot);
@@ -188,6 +191,16 @@ wss.on('connection', (ws) => {
         if (!target || target.roomId !== me.roomId) return;
         const dmg = Math.max(0, Math.min(200, Number(m.dmg) || 0)); // limite por tiro (a sniper causa até 110, ou mais no headshot)
         return broadcastRoom(me.roomId, { t: 'hit', from: me.token, target: target.token, dmg, hs: !!m.hs });
+      }
+      case 'chat': {   // chat da sala (ou do lobby), 1 mensagem a cada 1,5 s
+        if (Date.now() - (me.chatAt || 0) < 1500) return;
+        const text = String(m.text || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 80);
+        if (!text) return;
+        me.chatAt = Date.now();
+        const msg = { t: 'chat', name: me.name, text };
+        if (me.roomId) return broadcastRoom(me.roomId, msg);
+        for (const p of rooms.players.values()) if (!p.roomId) send(p, msg);
+        return;
       }
       case 'wall': {
         // barreira criada por um jogador: repassa para os outros da sala (posição limitada ao mapa)
