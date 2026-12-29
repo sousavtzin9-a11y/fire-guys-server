@@ -139,7 +139,8 @@ wss.on('connection', (ws) => {
         res.room.duo = m.duo === true;
         return send(me, { t: 'joined', room: id, mode: 'custom', roster: roster(id), started: false, custom: roomInfo(res.room) });
       }
-      case 'duo_start': {   // partida normal em dupla: com o amigo da sala, ou com um bot de parceiro
+      case 'duo_start': {
+        mm.dequeue(me.token);   // partida normal em dupla: com o amigo da sala, ou com um bot de parceiro
         let r = rooms.roomOf(me.token);
         if (r && (r.custom || r.players.size > 2)) return send(me, { t: 'error', err: 'sala_cheia' });
         if (!r) { rooms.join(me.token, rooms.createRoom('solo')); r = rooms.roomOf(me.token); }
